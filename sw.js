@@ -1,10 +1,12 @@
 // Fitlog service worker: uygulamayı çevrimdışı açar.
 // Uygulama dosyalarını önbelleğe alır, yazı tiplerini ilk kullanımda saklar.
-const VERSION = 'fitlog-v1';
+const VERSION = 'fitlog-v3';
 const SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
+  './vendor/body-muscles.js',
+  './vendor/exercises.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
@@ -12,7 +14,8 @@ const SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(VERSION).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting())
+    // cache: 'reload' tarayıcının HTTP önbelleğini atlar, böylece yeni sürüm eski dosyalarla karışmaz.
+    caches.open(VERSION).then((cache) => cache.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())
   );
 });
 
