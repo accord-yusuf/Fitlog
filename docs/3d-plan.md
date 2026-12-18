@@ -1,0 +1,105 @@
+# Fitlog 3D hareket planı
+
+Amaç: Hareket ayrıntısında, hareketi döngü halinde yapan, döndürülebilen bir 3D figür göstermek. Çalışan kaslar Fitlog'daki kas oranlarına göre parlar: ana kas güçlü, yardımcı kas soluk.
+
+Bu dosya kararları ve sırayı tutar. Yeni bir oturum bu dosyayı okuyup kaldığı aşamadan devam eder.
+
+## Kararlar (2026-12-18)
+
+- **Video kopyalanmaz.** Instagram ya da başka hesapların videoları ve görselleri Fitlog'a konmaz. Video bağlantısı özelliği de istenmedi.
+- **Görünüm:** Gri, sade bir insan figürü. Çalışan kas, uygulamanın vurgu rengiyle parlar.
+- **İnsan modeli:** MakeHuman. Varlıkları CC0, yani serbestçe kullanılabilir. Model, Blender içinde MPFB eklentisiyle üretilir ve kemik iskeleti hazır gelir.
+- **Kas bölgeleri:** Modelde kaslar ayrı parça değil. Fitlog'daki 24 kas grubu (`MG`) modelin yüzeyine bölge olarak boyanır. Her bölge ayrı malzeme olur, böylece uygulama her kası ayrı parlatabilir.
+- **Animasyon:** Hazır animasyon kullanılmaz, çünkü salon hareketleri yok. Her hareket kısa bir tarif dosyasıyla tanımlanır: eklem, açı, süre. Genel bir komut dosyası tarifleri animasyona çevirir.
+- **Otomasyon:** Üretimi GitHub Actions yapar. Depo herkese açık olduğu için ücretsiz. Tarif değişince model yeniden üretilir ve siteye konur. Kullanıcının bilgisayarı gerekmez.
+- **Uygulamadaki görüntüleyici:** three.js (MIT lisanslı), `vendor/` altında, internetten yüklenmez. Yalnızca hareket ayrıntısı açılınca yüklenir. Service worker ile önbelleğe alınır, internetsiz çalışır.
+- **Kapsam:** Önce tek hareket uçtan uca (Dumbbell Lateral Raise). Kalite yeterliyse kullanıcının programındaki 13 hareket. 900 hareketin hepsi hedef değil.
+- **Kredi tasarrufu:** Kısa, aşama başına bir oturum. Rutin tarif işlerinde daha hafif model (Sonnet). Kontrol, resim gidip gelmesiyle değil, sitedeki kontrol sayfasından yapılır.
+
+## Dosya düzeni (planlanan)
+
+```
+3d/
+  build.py              Blender'da ekransız çalışan genel komut dosyası
+  kas-bolgeleri.json    24 kas grubunun modeldeki sınırları ve elle düzeltmeler
+  tarifler/
+    dumbbell-lateral-raise.json
+    ...
+.github/workflows/3d.yml  tarif ya da build.py değişince modeli üretir
+models/
+  fitlog-body.glb       model + kas bölgeleri + tüm hareket animasyonları
+3d-kontrol/
+  index.html            kullanıcının telefondan bakacağı kontrol sayfası
+  <hareket>.jpg         başlangıç / orta / tepe pozları tek resimde
+vendor/three/           three.js ve GLB yükleyici (lisans dosyasıyla)
+```
+
+## Tarif biçimi (taslak)
+
+```json
+{
+  "ad": "Dumbbell Lateral Raise",
+  "ekipman": ["dumbbell_sag", "dumbbell_sol"],
+  "baslangic": { "omuz_yana": 5, "dirsek": 15 },
+  "pozlar": [
+    { "sure": 2.0, "omuz_yana": 85, "dirsek": 15 },
+    { "sure": 2.0, "omuz_yana": 5, "dirsek": 15 }
+  ],
+  "kamera": "on_capraz"
+}
+```
+
+Eklem adları ve açı yönleri Aşama 2'de kesinleşir. Ekipman (dambıl, bar, kablo makinesi, sehpa) basit geometrik şekillerle temsil edilir.
+
+## Aşamalar
+
+### Aşama 1: Model ve kas bölgeleri (bir oturum)
+1. Blender'ı ve MPFB'yi ekransız çalıştırmayı oturum ortamında ve GitHub Actions'ta dene. Bu planın en büyük belirsizliği bu. Çalışmazsa yedek yol: MakeHuman'ın CC0 temel modelini doğrudan kullanıp iskeleti Blender'da eklemek.
+2. Ortalama yapılı, gri bir erkek figürü üret.
+3. 24 kas grubunu bölge olarak boya ve her bölgeyi ayrı malzeme yap.
+4. Ön, arka ve yan kontrol görsellerini üret.
+5. Kullanıcı kas sınırlarını kontrol eder.
+
+### Aşama 2: Tarif sistemi ve ilk hareket (bir oturum)
+1. Tarif biçimini kesinleştir ve `build.py` içine animasyon kurucuyu yaz.
+2. Dambıl modelini ekle.
+3. Dumbbell Lateral Raise tarifini yaz ve kontrol görselini üret.
+4. Kullanıcı hareket formunu kontrol eder.
+
+### Aşama 3: GitHub otomasyonu (Aşama 2 ile aynı oturum olabilir)
+1. `.github/workflows/3d.yml`: Blender'ı kurar, `build.py`'yi çalıştırır, `models/` ve `3d-kontrol/` klasörlerini depoya geri yazar. Bu yazma Pages'i günceller.
+2. `3d-kontrol/index.html`: bütün hareketlerin kontrol görselleri tek sayfada.
+
+### Aşama 4: Fitlog'da görüntüleyici (bir oturum)
+1. three.js'i `vendor/three/` altına koy.
+2. Hareket ayrıntısında 3D kutu: döndürme, oynat/durdur, kas parlaması (`musclesFor` oranlarından).
+3. Tarifi olmayan harekette 3D kutusu görünmez.
+4. Service worker'ı güncelle. iPhone'da akıcılığı ve dosya boyutunu kontrol et (hedef: 5 MB altı).
+
+### Aşama 5: Programdaki hareketler (bir oturum, daha hafif modelle)
+Pazartesi (Sırt / Göğüs): Lat Pulldown Wide Grip, Dumbbell Incline Chest Press, Chest Supported Machine Row, Pecdeck Fly, Cable Shrug, Dumbbell Hammer Curl, Triceps Pushdown.
+Salı (Omuz / Kol): Cable Lateral Raise, Dumbbell Lateral Raise, Reverse Fly Machine, Dumbbell Incline Curl, Single Arm Dumbbell Preacher Curl, Dumbbell Skull Crusher.
+
+Tarifler tek seferde yazılır. Kullanıcı kontrol sayfasına toplu bakar, düzeltmeleri tek mesajda iletir.
+
+## Bilinen riskler
+
+- MPFB'nin ekransız çalışması doğrulanmadı (Aşama 1'in ilk işi).
+- Elle tanımlanan animasyonlar profesyonel hareket yakalama kadar doğal olmaz. Hedef, formun doğru ve anlaşılır olması.
+- Makineli hareketlerde (kablo, pec deck, makine row) makine basitleştirilmiş şekillerle gösterilir.
+- iPhone'da 3D performansı Aşama 4'te ölçülecek.
+
+## Kullanıcının yapacakları
+
+Ayrıntılı liste bu dosyanın sonunda değil, sohbette verildi. Özet:
+- Her aşamanın sonunda kontrol sayfasına telefondan bakıp onay ya da kısa düzeltme yazmak.
+- Yeni oturumu Fitlog deposu seçili olarak başlatıp "docs/3d-plan.md, Aşama N" demek.
+- GitHub otomasyonu yazma izni isterse depo ayarlarından bir izni açmak (gerekirse oturumda adım adım anlatılır).
+
+## Durum
+
+- [ ] Aşama 1: Model ve kas bölgeleri
+- [ ] Aşama 2: Tarif sistemi ve ilk hareket
+- [ ] Aşama 3: GitHub otomasyonu
+- [ ] Aşama 4: Fitlog'da görüntüleyici
+- [ ] Aşama 5: Programdaki 13 hareket
