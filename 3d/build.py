@@ -454,6 +454,7 @@ def kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fitlog 3D kontrol: kas bölgeleri</title>
+<meta name="claude:search" content="Fitlog 3D figürünün kas bölgelerini kontrol sayfası. Gri bir insan figürünün önden, arkadan ve yandan görünümleri; her kartta tek bir kas kırmızıyla vurgulu. Kas haritası, anatomi kontrol listesi.">
 <style>
   :root {{ color-scheme: light dark; --bg:#f6f6f4; --fg:#1c1c1c; --mut:#666; --card:#fff; --line:#ddd; }}
   @media (prefers-color-scheme: dark) {{ :root {{ --bg:#141414; --fg:#eee; --mut:#aaa; --card:#1f1f1f; --line:#333; }} }}
