@@ -7,7 +7,7 @@ Bu dosya kararları ve sırayı tutar. Yeni bir oturum bu dosyayı okuyup kaldı
 ## Kararlar (2026-12-18)
 
 - **Video kopyalanmaz.** Instagram ya da başka hesapların videoları ve görselleri Fitlog'a konmaz. Video bağlantısı özelliği de istenmedi.
-- **Görünüm:** Gri, sade bir insan figürü. Çalışan kas, uygulamanın vurgu rengiyle parlar.
+- **Görünüm:** Sade, tek renk bir insan figürü (gri ya da ten rengi, aşağıdaki revizyonlara bakın). Çalışan kas, uygulamanın vurgu rengiyle parlar.
 - **İnsan modeli:** MakeHuman. Varlıkları CC0, yani serbestçe kullanılabilir. Model, Blender içinde MPFB eklentisiyle üretilir ve kemik iskeleti hazır gelir.
 - **Kas bölgeleri:** Modelde kaslar ayrı parça değil. Fitlog'daki 24 kas grubu (`MG`) modelin yüzeyine bölge olarak boyanır. Her bölge ayrı malzeme olur, böylece uygulama her kası ayrı parlatabilir.
 - **Animasyon:** Hazır animasyon kullanılmaz, çünkü salon hareketleri yok. Her hareket kısa bir tarif dosyasıyla tanımlanır: eklem, açı, süre. Genel bir komut dosyası tarifleri animasyona çevirir.
@@ -20,6 +20,14 @@ Bu dosya kararları ve sırayı tutar. Yeni bir oturum bu dosyayı okuyup kaldı
 
 - **Tek renk figür.** Bütün vücut aynı gri. Kaslar yalnızca vücut şekliyle belli olur (MakeHuman kas değeri yüksek tutuldu). Hareket sırasında yalnızca çalışan bölge renk değiştirir. Çok renkli görünüm yalnızca geliştirirken sınır kontrolü içindir (`build.py --genel`), sitede yer almaz.
 
+## Revizyon 2 (2026-12-18)
+
+- **Vücut geliştirici beden.** Kullanıcı referans görsel verdi (183 cm, 90 kg, yaklaşık %7 yağ) ve iri, vücut geliştirici görünümünü istedi: tam kas, güçlü V gövde, geniş omuz, dolgun göğüs ve kanat, ince bel, kalın boyun. Ayarlar `3d/build.py` içinde `BEDEN` ve `EK_HEDEF`.
+- **Yüzsüz manken başı.** Göz, kulak, burun ve ağız yok. Baş, orijinal başın yumuşatılmış biçimidir (kafatası ve çene hattı kalır) ve boyuna ek yeri olmadan bağlanır (`manken_basi`).
+- **İki ten seçeneği:** gri (`#aaaaaa`) ve ten rengi (`#c99a78`). Model tek; renk uygulamada malzeme rengiyle değişir. Hangisinin varsayılan olacağı ve seçimin nerede yapılacağı Aşama 4'te belirlenir.
+- **Kas sınırları onaylandı** (kullanıcı: "bölgeler tamamen doğru"). Sınırlar onaylanan bedende (`REFERANS_BEDEN`) hesaplanır ve aynı yüzlere taşınır. Beden ayarı değişse de sınırlar kaymaz.
+- Referans görseldeki şort eklenmedi.
+
 ## Aşama 1 bulguları (2026-12-18)
 
 - Blender ayrıca kurulmaz: PyPI'daki `bpy` paketi (5.3.1, Python 3.13) ekransız çalışıyor. Hem oturum ortamında hem Actions'ta `pip install bpy pillow` yeter.
@@ -27,7 +35,7 @@ Bu dosya kararları ve sırayı tutar. Yeni bir oturum bu dosyayı okuyup kaldı
 - İskelet: MPFB'nin `game_engine` iskeleti, 53 kemik. Kemik adları: `pelvis`, `spine_01..03`, `neck_01`, `head`, `clavicle_l/r`, `upperarm_l/r`, `lowerarm_l/r`, `hand_l/r`, parmaklar, `thigh_l/r`, `calf_l/r`, `foot_l/r`, `ball_l/r`. Aşama 2'deki tarifler bu adlara bağlanır.
 - Figür önü −Y, sol taraf +X, boy 1,73 m, kollar A duruşunda.
 - Kas bölgeleri yüz yüze kural ile atanıyor (`3d/kas-bolgeleri.json`): kemik, yükseklik, gövde çevresindeki açı, kol/bacak çevresindeki açı. Elle düzeltme için yüz numarası listesi var.
-- Çıktı: `models/fitlog-body.glb` 0,85 MB (13.524 köşe, 26 malzeme: `govde`, `goz`, `kas_<anahtar>`). Tam üretim 4 çekirdekte yaklaşık 15 saniye.
+- Çıktı: `models/fitlog-body.glb` 0,69 MB (10.697 köşe, 25 malzeme: `govde` ve 24 `kas_<anahtar>`). Tam üretim 4 çekirdekte yaklaşık 25 saniye.
 
 ## Dosya düzeni (planlanan)
 
@@ -111,7 +119,7 @@ Ayrıntılı liste bu dosyanın sonunda değil, sohbette verildi. Özet:
 
 ## Durum
 
-- [ ] Aşama 1: Model ve kas bölgeleri (1–4 tamam, 5: kullanıcı kontrolü bekleniyor)
+- [ ] Aşama 1: Model ve kas bölgeleri (kas sınırları onaylandı; beden ve baş revizyonu kullanıcı kontrolünde)
 - [ ] Aşama 2: Tarif sistemi ve ilk hareket
 - [ ] Aşama 3: GitHub otomasyonu
 - [ ] Aşama 4: Fitlog'da görüntüleyici
