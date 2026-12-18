@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """Fitlog 3D figür üretici.
 
-Blender'ı ekransız çalıştırır (PyPI'daki `bpy` paketi), MakeHuman/MPFB ile kaslı,
-yüzsüz bir manken figürü üretir, Fitlog'daki 24 kas grubunu yüzeye bölge olarak boyar ve
-şunları yazar:
+Blender'ı ekransız çalıştırır (PyPI'daki `bpy` paketi), MakeHuman/MPFB ile kaslı, yüzsüz bir
+manken figürü üretir, kasları lifleri ve kirişleriyle dokuya çizer (anatomi.py, kaslar.py) ve şunları yazar:
 
-  models/fitlog-body.glb          model + iskelet + her kas için ayrı malzeme
+  models/fitlog-body.glb          model + iskelet + doku (renk ve normal haritası)
+  models/fitlog-kas-grup.png      kas grubu haritası: piksel = grup numarası x 10 (Fitlog MG sırası, 0 = yok)
   3d-kontrol/index.html           telefondan bakılacak kontrol sayfası
   3d-kontrol/figur-gri.jpg        figür gri, önden / arkadan / yandan
   3d-kontrol/figur-ten.jpg        figür ten renginde
-  3d-kontrol/kaslar/<kas>.jpg     her kas tek başına, uygulamadaki gibi vurgulu
+  3d-kontrol/kaslar/<kas>.jpg     her kas grubu tek başına, uygulamadaki gibi vurgulu
 
 Kullanım:
-  python 3d/build.py --mpfb /yol/mpfb2/src/mpfb [--no-render]
+  python 3d/build.py --mpfb /yol/mpfb2/src/mpfb [--doku 2048] [--no-render]
 
-Gerekenler: pip install bpy pillow  (bpy'nin Python sürümüyle aynı Python)
+Gerekenler: pip install bpy pillow scipy  (bpy'nin Python sürümüyle aynı Python)
 """
 import argparse
 import bisect
@@ -34,18 +34,14 @@ from mathutils import Vector
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.join(ROOT, "3d")
+sys.path.insert(0, HERE)
+URETIM = os.path.join(HERE, ".uretim")  # ara doku dosyaları (git'e girmez)
 
 # Beden: MakeHuman makro değerleri (0..1). gender 1 = erkek.
 # Hedef görünüm: 183 cm, 90 kg, yaklaşık %7 yağ; geniş omuz, V gövde, ince bel.
 # Boy makrosu sabit kalır: kas sınırları (kas-bolgeleri.json) metre cinsinden bu boya göre yazıldı.
 # 3D görüntüleyicide mutlak boyun önemi yok, yalnızca oranlar görünür.
 BEDEN = {"gender": 1.0, "age": 0.5, "muscle": 1.0, "weight": 0.6, "height": 0.5, "proportions": 1.0}
-
-# Kas sınırlarının hesaplandığı referans beden: kullanıcının sınırları onayladığı beden (2026-12-18).
-# Sınırlar bu bedende hesaplanır ve aynı yüzlere taşınır (iki beden de aynı MakeHuman ağından gelir,
-# yüz numaraları aynıdır). Böylece BEDEN ya da EK_HEDEF değişse de onaylı sınırlar kaymaz.
-REFERANS_BEDEN = {"gender": 1.0, "age": 0.5, "muscle": 0.85, "weight": 0.45, "height": 0.5, "proportions": 0.5}
-REFERANS_EK_HEDEF = {}
 
 # Makrodan sonra eklenen ayrıntı hedefleri (MPFB data/targets altında). l-/r- ile başlayanlar iki tarafa da uygulanır.
 # Kullanıcı vücut geliştirici görünümünü istedi: güçlü V gövde, geniş omuz, dolgun göğüs ve kanat, kalın boyun.
@@ -66,9 +62,8 @@ EK_HEDEF = {
 
 RIG = "game_engine"  # 53 kemik, parmaklar dahil, oyun motorlarına uygun sade iskelet
 
-GOVDE_RENK = (0.42, 0.42, 0.42, 1.0)  # doğrusal renk; ekranda orta gri. GLB'deki varsayılan renk.
 # Görünüm seçenekleri (sRGB). Uygulama malzemelerin rengini çalışırken değiştirir.
-TENLER = {"gri": "#aaaaaa", "ten": "#c99a78"}
+TENLER = {"gri": "#ffffff", "ten": "#e6b898"}  # doku rengiyle çarpılır
 VURGU = (0xD6, 0x33, 0x2C)  # Fitlog --plate-red
 
 # Genel bakış resmi için birbirinden ayrışan 24 renk (komşu kaslar farklı tonda olsun diye karışık sıralı).
@@ -155,22 +150,11 @@ def figur_uret(beden, ek_hedef):
     return govde, iskelet
 
 
-def bolgeleri_tasi(govde, bolgeler, kas_anahtarlari):
-    """Referans bedende hesaplanan kas bölgelerini yüz özniteliği olarak yazar, başı değiştirir,
-    sonra bölgeleri yeni yüz sırasına göre geri okur. Yeni baş yüzleri kassızdır."""
-    me = govde.data
-    if len(me.polygons) != len(bolgeler):
-        raise SystemExit(f"Referans beden ile figürün yüz sayısı farklı: {len(bolgeler)} / {len(me.polygons)}")
-    no = {k: i + 1 for i, k in enumerate(kas_anahtarlari)}
-    oz = me.attributes.new("kas", "INT", "FACE")
-    oz.data.foreach_set("value", [no[k] if k else 0 for k in bolgeler])
+def bas_degistir(govde):
+    """Yüzü siler, yerine manken başını koyar ve yüzeyi yumuşak gölgelendirir."""
     manken_basi(govde)
-    for p in me.polygons:
+    for p in govde.data.polygons:
         p.use_smooth = True
-    degerler = [0] * len(me.polygons)
-    me.attributes["kas"].data.foreach_get("value", degerler)
-    me.attributes.remove(me.attributes["kas"])
-    return [kas_anahtarlari[d - 1] if d else None for d in degerler]
 
 
 def manken_basi(govde, hata_ayikla=None):
@@ -276,6 +260,7 @@ def manken_basi(govde, hata_ayikla=None):
     bm = bmesh.new()
     bm.from_mesh(me)
     deform = bm.verts.layers.deform.verify()
+    isaret = bm.faces.layers.int.get("yeni_bas") or bm.faces.layers.int.new("yeni_bas")  # katman, yüz oluşturmadan önce
     sil = [v for v in bm.verts if v[deform] and max(v[deform].items(), key=lambda kv: kv[1])[0] == gi]
     bmesh.ops.delete(bm, geom=sil, context="VERTS")
     kalan = {e for e in bm.edges if e.is_boundary}
@@ -377,6 +362,10 @@ def manken_basi(govde, hata_ayikla=None):
             yeni.append(bm.faces.new([A[ia % n], B[(ib + 1) % m], B[ib % m]]))
             ib += 1
     bmesh.ops.recalc_face_normals(bm, faces=yeni)
+    # Yeni baş yüzlerini işaretle: doku koordinatları (UV) sonra bunlara ayrıca verilir.
+    for f in yeni:
+        f[isaret] = 1
+    govde["bas_merkez"] = list(c)
 
     # Ek yerini yumuşat: halka, geçiş satırları ve altındaki iki sıra boyun köşesi.
     yumusat = set(A) | {v for s in sutunlar for v in s[:GECIS]}
@@ -411,123 +400,42 @@ def manken_basi(govde, hata_ayikla=None):
 
 # --------------------------------------------------------------------------- kas bölgeleri
 
-def _aralik(deger, ar):
-    return ar[0] <= deger <= ar[1]
+# --------------------------------------------------------------------------- anatomik doku
 
-
-def bolgeleri_hesapla(govde, iskelet, kurallar, duzeltmeler, kas_anahtarlari):
-    """Her yüze bir kas anahtarı (ya da None) verir."""
-    mw = iskelet.matrix_world
-    kemik_uc = {b.name: (mw @ b.head_local, mw @ b.tail_local) for b in iskelet.data.bones}
-    vg_ad = {vg.index: vg.name for vg in govde.vertex_groups}
-    me = govde.data
-
-    # Gövdenin ön-arka merkezi: orta çizgiye yakın köşelerin, z'nin ±3 cm çevresindeki en ön ve en arka noktasının ortası.
-    orta = sorted((v.co.z, v.co.y) for v in me.vertices if abs(v.co.x) < 0.06)
-    oz = [z for z, _ in orta]
-
-    onbellek = {}
-
-    def merkez_y(z):
-        k = round(z * 200)
-        if k not in onbellek:
-            i, j = bisect.bisect_left(oz, z - 0.03), bisect.bisect_right(oz, z + 0.03)
-            ys = [y for _, y in orta[i:j]] or [0.0]
-            onbellek[k] = (min(ys) + max(ys)) / 2
-        return onbellek[k]
-
-    CERCEVE = {"upperarm": "upperarm", "clavicle": "upperarm", "lowerarm": "lowerarm", "hand": "lowerarm",
-               "thigh": "thigh", "calf": "calf", "foot": "calf"}
-
-    def uzuv(p, kemik):
-        bas, uc = kemik_uc[kemik]
-        eks = uc - bas
-        L = eks.length
-        a = eks / L
-        t = (p - bas).dot(a) / L
-        on = Vector((0, -1, 0))
-        on = (on - a * on.dot(a)).normalized()
-        yan = Vector((1 if p.x >= 0 else -1, 0, 0))
-        yan = (yan - a * yan.dot(a) - on * yan.dot(on)).normalized()
-        r = (p - bas) - a * (p - bas).dot(a)
-        teta = math.degrees(math.atan2(r.dot(yan), r.dot(on)))
-        return t, teta
-
-    sonuc = []
-    for poly in me.polygons:
-        agirlik = {}
-        for vi in poly.vertices:
-            for g in me.vertices[vi].groups:
-                ad = vg_ad.get(g.group)
-                if ad:
-                    agirlik[ad] = agirlik.get(ad, 0) + g.weight
-        if not agirlik:
-            sonuc.append(None)
-            continue
-        kemik = max(agirlik, key=agirlik.get)
-        taban = re.sub(r"_[lr]$", "", kemik)
-        p = poly.center
-        ax = abs(p.x)
-        phi = math.degrees(math.atan2(ax, -(p.y - merkez_y(p.z))))
-        t = teta = None
-        if taban in CERCEVE:
-            taraf = "_l" if p.x >= 0 else "_r"
-            t, teta = uzuv(p, CERCEVE[taban] + taraf)
-
-        kas = None
-        for kural in kurallar:
-            if kural.get("kemik") and taban not in kural["kemik"]:
-                continue
-            if "z" in kural and not _aralik(p.z, kural["z"]):
-                continue
-            if "ax" in kural and not _aralik(ax, kural["ax"]):
-                continue
-            if "phi" in kural and not _aralik(phi, kural["phi"]):
-                continue
-            if "t" in kural and (t is None or not _aralik(t, kural["t"])):
-                continue
-            if "teta" in kural and (teta is None or not any(_aralik(teta, a) for a in kural["teta"])):
-                continue
-            kas = kural["kas"]
-            break
-        sonuc.append(kas)
-
-    for kas, yuzler in duzeltmeler.items():
-        for f in yuzler:
-            if 0 <= f < len(sonuc):
-                sonuc[f] = None if kas == "govde" else kas
-
-    bilinmeyen = {k for k in sonuc if k} - set(kas_anahtarlari)
-    if bilinmeyen:
-        raise SystemExit(f"kas-bolgeleri.json bilinmeyen kas anahtarı içeriyor: {sorted(bilinmeyen)}")
-    return sonuc
-
-
-def malzeme(ad, renk):
-    m = bpy.data.materials.new(ad)
-    m.use_nodes = True
-    bsdf = m.node_tree.nodes.get("Principled BSDF")
-    bsdf.inputs["Base Color"].default_value = renk
-    bsdf.inputs["Roughness"].default_value = 0.75
-    m.diffuse_color = renk
-    m.use_backface_culling = True  # GLB'de tek yüzlü: three.js'te daha hızlı
-    return m
-
-
-def malzemeleri_ata(govde, bolgeler, kas_anahtarlari):
+def dokulari_uret(govde, iskelet, N, kas_anahtarlari):
+    """Kas çizimi dokularını üretir (anatomi.py, kaslar.py). Dönüş: renk, normal, grup dosya yolları ve grup piksel sayıları."""
+    import numpy as np
+    from PIL import Image
+    import anatomi
+    import doku
+    import kaslar
+    doku.uv_duzenle(govde)
+    pk = doku.Pikseller(govde, N)
+    beden = anatomi.Beden(govde, iskelet)
+    deri = anatomi.deri_maskesi(govde, pk)
+    sonuc = anatomi.doku_uret(beden, pk, kaslar.KASLAR, kas_anahtarlari, deri=deri)
+    os.makedirs(URETIM, exist_ok=True)
+    renk = doku.doldur(pk.resim(sonuc["renk"]), pk.dolu)
+    renk_yol = os.path.join(URETIM, "renk.png")
+    doku.kaydet(np.stack([renk] * 3, -1), renk_yol)
+    normal_yol = os.path.join(URETIM, "normal.png")
+    doku.kaydet(doku.normal_haritasi(pk, pk.resim(sonuc["yukseklik"])), normal_yol)
+    # Kas grubu haritası: piksel değeri = grup numarası x 10 (Fitlog MG sırası, 1..24; 0 = kas yok)
+    grup = pk.resim(sonuc["grup"].astype(np.int32), bos=0)
+    grup = doku.doldur(grup, pk.dolu)
+    grup_yol = os.path.join(ROOT, "models", "fitlog-kas-grup.png")
+    os.makedirs(os.path.dirname(grup_yol), exist_ok=True)
+    Image.fromarray((grup * 10).astype(np.uint8), mode="L").save(grup_yol, optimize=True)
+    sayilar = {k: int((sonuc["grup"] == i + 1).sum()) for i, k in enumerate(kas_anahtarlari)}
     me = govde.data
     me.materials.clear()
-    me.materials.append(malzeme("govde", GOVDE_RENK))
-    sira = {}
-    for k in kas_anahtarlari:
-        sira[k] = len(me.materials)
-        me.materials.append(malzeme("kas_" + k, GOVDE_RENK))
-    for poly, kas in zip(me.polygons, bolgeler):
-        poly.material_index = sira[kas] if kas else 0
-    return sira
+    me.materials.append(doku.dokulu_malzeme("govde", renk_yol, normal_yol))
+    for p in me.polygons:
+        p.material_index = 0
+    if "yeni_bas" in me.attributes:
+        me.attributes.remove(me.attributes["yeni_bas"])
+    return grup_yol, sayilar
 
-
-# --------------------------------------------------------------------------- dışa aktarma
 
 def glb_yaz(govde, iskelet, yol):
     os.makedirs(os.path.dirname(yol), exist_ok=True)
@@ -542,8 +450,10 @@ def glb_yaz(govde, iskelet, yol):
         export_skins=True,
         export_animations=False,
         export_morph=False,
-        export_texcoords=False,
+        export_texcoords=True,
         export_materials="EXPORT",
+        export_image_format="JPEG",
+        export_jpeg_quality=90,
         export_yup=True,
     )
 
@@ -573,7 +483,7 @@ def _sahne_kur(govde):
     dunya = bpy.data.worlds.new("dunya")
     dunya.use_nodes = True
     dunya.node_tree.nodes["Background"].inputs[0].default_value = (0.6, 0.6, 0.62, 1)
-    dunya.node_tree.nodes["Background"].inputs[1].default_value = 0.9
+    dunya.node_tree.nodes["Background"].inputs[1].default_value = 0.45
     sc.world = dunya
 
     kam_veri = bpy.data.cameras.new("kamera")
@@ -583,7 +493,7 @@ def _sahne_kur(govde):
     sc.collection.objects.link(kam)
     sc.camera = kam
 
-    for ad, yon, guc in (("anahtar", (0.9, -1.2, 1.6), 3.0), ("dolgu", (-1.2, -0.4, 0.6), 1.0), ("arka", (0.3, 1.4, 1.2), 1.5)):
+    for ad, yon, guc in (("anahtar", (0.9, -1.2, 1.6), 3.6), ("dolgu", (-1.2, -0.4, 0.6), 0.9), ("arka", (0.3, 1.4, 1.2), 2.0)):
         isik = bpy.data.lights.new(ad, "SUN")
         isik.energy = guc
         isik.angle = math.radians(8)
@@ -605,131 +515,139 @@ def _lin(hex_renk):
     return tuple((x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4) for x in c) + (1.0,)
 
 
-def _renk_ver(malzemeler, renk):
-    for m in malzemeler:
-        m.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = renk
-
-
 def _render(sc, yol):
     sc.render.filepath = yol
     bpy.ops.render.render(write_still=True)
 
 
-def kontrol_gorselleri(govde, sira, kas_adlari, kas_anahtarlari, sayilar, cikis, genel_yol=None):
-    from PIL import Image
-    import numpy as np
+def _ton_ekle(m, renk):
+    """Doku rengini bir renkle çarpar (yalnızca kontrol görselleri için; GLB'de malzeme rengiyle yapılır)."""
+    nt = m.node_tree
+    bsdf = nt.nodes["Principled BSDF"]
+    kaynak = bsdf.inputs["Base Color"].links[0].from_socket
+    karis = nt.nodes.new("ShaderNodeMix")
+    karis.data_type = "RGBA"
+    karis.blend_type = "MULTIPLY"
+    giris = {i.name: i for i in karis.inputs if i.type == "RGBA"}
+    [i for i in karis.inputs if i.name == "Factor" and i.type == "VALUE"][0].default_value = 1.0
+    nt.links.new(kaynak, giris["A"])
+    giris["B"].default_value = renk
+    nt.links.new([o for o in karis.outputs if o.type == "RGBA"][0], bsdf.inputs["Base Color"])
+    return karis, kaynak
 
+
+def _ton_kaldir(m, karis, kaynak):
+    nt = m.node_tree
+    nt.links.new(kaynak, nt.nodes["Principled BSDF"].inputs["Base Color"])
+    nt.nodes.remove(karis)
+
+
+def kontrol_gorselleri(govde, grup_yol, kas_adlari, kas_anahtarlari, sayilar, cikis, genel_yol=None):
+    import numpy as np
+    from PIL import Image
+
+    zemin = np.array([0.086, 0.086, 0.09])
     os.makedirs(os.path.join(cikis, "kaslar"), exist_ok=True)
-    gecici = os.path.join(cikis, ".gecici")
+    gecici = os.path.join(URETIM, "kontrol")
     os.makedirs(gecici, exist_ok=True)
     sc, kam = _sahne_kur(govde)
     me = govde.data
-    asil = [m for m in me.materials]
+    asil = me.materials[0]
 
-    # Kimlik malzemeleri: her malzeme düz, ayrı kırmızı değeri olan ışık yayan renk.
-    kimlik = []
-    for i, m in enumerate(asil):
-        k = bpy.data.materials.new("kimlik_%d" % i)
-        k.use_nodes = True
-        nt = k.node_tree
-        nt.nodes.clear()
-        em = nt.nodes.new("ShaderNodeEmission")
-        em.inputs["Color"].default_value = ((i + 1) * 8 / 255.0, 0, 0, 1)
-        em.inputs["Strength"].default_value = 1.0
-        out = nt.nodes.new("ShaderNodeOutputMaterial")
-        nt.links.new(em.outputs[0], out.inputs[0])
-        kimlik.append(k)
+    # Kimlik malzemesi: kas grubu haritasını düz renk olarak gösterir (en yakın piksel, ışık yok)
+    km = bpy.data.materials.new("kimlik")
+    km.use_nodes = True
+    nt = km.node_tree
+    nt.nodes.clear()
+    tx = nt.nodes.new("ShaderNodeTexImage")
+    tx.image = bpy.data.images.load(grup_yol, check_existing=True)
+    tx.image.colorspace_settings.name = "Non-Color"
+    tx.interpolation = "Closest"
+    em = nt.nodes.new("ShaderNodeEmission")
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    nt.links.new(tx.outputs["Color"], em.inputs["Color"])
+    nt.links.new(em.outputs[0], out.inputs[0])
+    ham_var = "Raw" in [e.identifier for e in sc.view_settings.bl_rna.properties["view_transform"].enum_items]
 
-    gri, idler, tenli = {}, {}, {}
+    gri, ten, idler = {}, {}, {}
     for ad, yon in GORUNUMLER:
         _kamera_yerlestir(kam, yon)
-        for i, m in enumerate(asil):
-            me.materials[i] = m
+        me.materials[0] = asil
         sc.cycles.samples = 48
         sc.cycles.use_denoising = True
         sc.render.filter_size = 1.5
         sc.view_settings.view_transform = "Standard"
         _render(sc, os.path.join(gecici, ad + "_gri.png"))
-        _renk_ver(asil, _lin(TENLER["ten"]))
+        karis, kaynak = _ton_ekle(asil, _lin(TENLER["ten"]))
         _render(sc, os.path.join(gecici, ad + "_ten.png"))
-        _renk_ver(asil, GOVDE_RENK)
-        tenli[ad] = np.asarray(Image.open(os.path.join(gecici, ad + "_ten.png")).convert("RGBA")).astype(np.float32) / 255
-        for i, k in enumerate(kimlik):
-            me.materials[i] = k
+        _ton_kaldir(asil, karis, kaynak)
+        me.materials[0] = km
         sc.cycles.samples = 1
         sc.cycles.use_denoising = False
         sc.render.filter_size = 0.01
-        sc.view_settings.view_transform = "Raw" if "Raw" in [e.identifier for e in sc.view_settings.bl_rna.properties["view_transform"].enum_items] else "Standard"
+        sc.view_settings.view_transform = "Raw" if ham_var else "Standard"
         _render(sc, os.path.join(gecici, ad + "_id.png"))
-        gri[ad] = np.asarray(Image.open(os.path.join(gecici, ad + "_gri.png")).convert("RGBA")).astype(np.float32) / 255
+        me.materials[0] = asil
+        for hedef, dosya in ((gri, "_gri.png"), (ten, "_ten.png")):
+            hedef[ad] = np.asarray(Image.open(os.path.join(gecici, ad + dosya)).convert("RGBA")).astype(np.float32) / 255
         idr = np.asarray(Image.open(os.path.join(gecici, ad + "_id.png")).convert("RGBA"))
-        r = idr[..., 0].astype(np.int32)
-        ham = sc.view_settings.view_transform == "Raw"
-        beklenen = []
-        for i in range(len(asil)):
-            lin = (i + 1) * 8 / 255.0
-            s = lin if ham else (12.92 * lin if lin <= 0.0031308 else 1.055 * lin ** (1 / 2.4) - 0.055)
-            beklenen.append(round(s * 255))
-        beklenen = np.array(beklenen)
-        idx = np.abs(r[..., None] - beklenen[None, None, :]).argmin(-1)
+        v = idr[..., 0].astype(np.float64) / 255
+        if not ham_var:  # Standard görünümde sRGB'den doğrusala
+            v = np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
+        idx = np.rint(v * 255 / 10).astype(np.int32)
         idx[idr[..., 3] < 128] = -1
         idler[ad] = idx
-    for i, m in enumerate(asil):
-        me.materials[i] = m
-    shutil.rmtree(gecici, ignore_errors=True)
-
-    ARKA = np.array([0.965, 0.965, 0.955])
 
     def birlestir(rgb, alfa):
-        return rgb * alfa[..., None] + ARKA * (1 - alfa[..., None])
+        return rgb * alfa[..., None] + zemin * (1 - alfa[..., None])
 
     def kirp(dizi, kenar=12):
         return dizi[kenar:-kenar, :]
 
-    # 1) Geliştirme için genel bakış: her kas kendi renginde. Kontrol sayfasında yer almaz.
-    paneller = []
-    for ad, _ in GORUNUMLER:
-        g = gri[ad]
-        rgb = g[..., :3].copy()
-        lum = rgb.mean(-1, keepdims=True)
-        for k in kas_anahtarlari:
-            renk = np.array([int(PALET[kas_anahtarlari.index(k)][j:j + 2], 16) for j in (1, 3, 5)]) / 255
-            maske = idler[ad] == sira[k]
-            rgb[maske] = (renk * (0.35 + 0.95 * lum))[maske]
-        paneller.append(kirp(birlestir(np.clip(rgb, 0, 1), g[..., 3])))
-    if genel_yol:  # yalnızca geliştirme sırasında sınırları görmek için
-        genel = np.concatenate(paneller, axis=1)
-        Image.fromarray((genel * 255).astype(np.uint8)).save(genel_yol, quality=86)
-
-    # 2) Ten seçenekleri: vurgusuz figür, gri ve ten renginde.
-    for ten, kaynak in (("gri", gri), ("ten", tenli)):
-        paneller = [kirp(birlestir(kaynak[ad][..., :3], kaynak[ad][..., 3])) for ad, _ in GORUNUMLER]
+    # 1) Figür: gri ve ten rengi
+    for ad_, kaynak_ in (("gri", gri), ("ten", ten)):
+        paneller = [kirp(birlestir(kaynak_[ad][..., :3], kaynak_[ad][..., 3])) for ad, _ in GORUNUMLER]
         res = Image.fromarray((np.concatenate(paneller, axis=1) * 255).astype(np.uint8))
         res = res.resize((res.width * 2 // 3, res.height * 2 // 3), Image.LANCZOS)
-        res.save(os.path.join(cikis, f"figur-{ten}.jpg"), quality=84)
+        res.save(os.path.join(cikis, f"figur-{ad_}.jpg"), quality=86)
 
-    # 3) Her kas tek başına: gri figür, kas Fitlog kırmızısıyla. Ön ve arka yan yana.
+    # 2) Geliştirme için: her grup kendi renginde
+    if genel_yol:
+        paneller = []
+        for ad, _ in GORUNUMLER:
+            g = gri[ad]
+            rgb = g[..., :3].copy()
+            lum = rgb.mean(-1, keepdims=True)
+            for i, k in enumerate(kas_anahtarlari):
+                renk = np.array([int(PALET[i][j:j + 2], 16) for j in (1, 3, 5)]) / 255
+                maske = idler[ad] == i + 1
+                rgb[maske] = (renk * (0.35 + 0.95 * lum))[maske]
+            paneller.append(kirp(birlestir(np.clip(rgb, 0, 1), g[..., 3])))
+        Image.fromarray((np.concatenate(paneller, axis=1) * 255).astype(np.uint8)).save(genel_yol, quality=86)
+
+    # 3) Her kas grubu tek başına: çizim gri, grup Fitlog kırmızısıyla boyanır
     vurgu = np.array(VURGU) / 255
-    for k in kas_anahtarlari:
+    for i, k in enumerate(kas_anahtarlari):
         paneller = []
         for ad in ("on", "arka", "yan"):
             g = gri[ad]
             rgb = g[..., :3].copy()
             lum = rgb.mean(-1, keepdims=True)
-            maske = idler[ad] == sira[k]
-            rgb[maske] = (vurgu * (0.45 + 0.8 * lum))[maske]
-            paneller.append(kirp(birlestir(np.clip(rgb, 0, 1), g[..., 3])))
+            maske = idler[ad] == i + 1
+            kirmizi = np.clip(vurgu * (0.05 + 1.65 * lum), 0, 1)
+            rgb[maske] = (0.88 * kirmizi + 0.12 * rgb)[maske]
+            paneller.append(kirp(birlestir(rgb, g[..., 3])))
         res = Image.fromarray((np.concatenate(paneller, axis=1) * 255).astype(np.uint8))
         res = res.resize((res.width // 2, res.height // 2), Image.LANCZOS)
-        res.save(os.path.join(cikis, "kaslar", k + ".jpg"), quality=82)
-
+        res.save(os.path.join(cikis, "kaslar", k + ".jpg"), quality=84)
+    shutil.rmtree(gecici, ignore_errors=True)
     kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar)
 
 
 def kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar):
     kartlar = "".join(
         f'<figure><img src="kaslar/{k}.jpg" alt="{html.escape(kas_adlari[k])}: önden, arkadan, yandan" loading="lazy">'
-        f'<figcaption><b>{i + 1}. {html.escape(kas_adlari[k])}</b><span>{sayilar.get(k, 0)} yüz</span></figcaption></figure>'
+        f'<figcaption><b>{i + 1}. {html.escape(kas_adlari[k])}</b></figcaption></figure>'
         for i, k in enumerate(kas_anahtarlari)
     )
     sayfa = f"""<!DOCTYPE html>
@@ -738,32 +656,29 @@ def kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fitlog 3D kontrol: kas bölgeleri</title>
-<meta name="claude:search" content="Fitlog 3D figürünün kas bölgelerini kontrol sayfası. Gri bir insan figürünün önden, arkadan ve yandan görünümleri; her kartta tek bir kas kırmızıyla vurgulu. Kas haritası, anatomi kontrol listesi.">
+<meta name="claude:search" content="Fitlog 3D figürünün kontrol sayfası. Kasları lifleri ve kirişleriyle çizilmiş gri anatomik figürün önden, arkadan ve yandan görünümleri; her kartta bir kas grubu kırmızıyla vurgulu. Écorché, kas haritası, anatomi kontrol listesi.">
 <style>
-  :root {{ color-scheme: light dark; --bg:#f6f6f4; --fg:#1c1c1c; --mut:#666; --card:#fff; --line:#ddd; }}
-  @media (prefers-color-scheme: dark) {{ :root {{ --bg:#141414; --fg:#eee; --mut:#aaa; --card:#1f1f1f; --line:#333; }} }}
+  :root {{ color-scheme: dark; --bg:#121212; --fg:#eee; --mut:#a8a8a8; --card:#1b1b1b; --line:#2c2c2c; }}
   * {{ box-sizing: border-box; }}
   body {{ margin:0; font:16px/1.5 system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--fg); }}
-  main {{ max-width: 980px; margin: 0 auto; padding: 20px 16px 48px; }}
+  main {{ max-width: 1000px; margin: 0 auto; padding: 20px 16px 48px; }}
   h1 {{ font-size: 1.4rem; margin: 0 0 4px; }}
   h2 {{ font-size: 1.1rem; margin: 28px 0 8px; }}
   p {{ margin: 0 0 10px; color: var(--mut); }}
-  img {{ max-width: 100%; height: auto; display: block; border-radius: 10px; background:#f6f6f4; }}
+  img {{ max-width: 100%; height: auto; display: block; border-radius: 10px; background:#161617; }}
   .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }}
   figure {{ margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px; }}
-  figcaption {{ display: flex; justify-content: space-between; padding: 6px 4px 0; font-size: .95rem; }}
-  figcaption span {{ color: var(--mut); font-size: .85rem; }}
+  figcaption {{ padding: 6px 4px 0; font-size: .95rem; }}
 </style>
 </head>
 <body>
 <main>
-  <h1>Kas bölgeleri kontrolü</h1>
-  <p>Fitlog'daki 24 kas grubunun 3D figürdeki yeri. Bir kasın sınırı yanlışsa kasın numarasını ve neyin yanlış olduğunu yazın. Örnek: “9 Biceps dirseğe kadar inmeli”.</p>
-  <p>Figür tek renktir, kaslar yalnızca vücut şekliyle belli olur. Uygulamada yalnızca çalışan kas renk değiştirir.</p>
+  <h1>3D figür kontrolü</h1>
+  <p>Kaslar lifleri, kirişleri ve aralarındaki oluklarla çizildi. Uygulamada yalnızca çalışan kas renk değiştirir. Bir kasın yeri ya da görünümü yanlışsa kart numarasını ve neyin yanlış olduğunu yazın.</p>
   <h2>Figür: gri</h2>
-  <img src="figur-gri.jpg" alt="Gri figür önden, arkadan ve soldan">
+  <img src="figur-gri.jpg" alt="Gri anatomik figür önden, arkadan ve soldan">
   <h2>Figür: ten rengi</h2>
-  <img src="figur-ten.jpg" alt="Ten rengi figür önden, arkadan ve soldan">
+  <img src="figur-ten.jpg" alt="Ten rengi anatomik figür önden, arkadan ve soldan">
   <h2>Kas kas</h2>
   <p>Her resimde soldan sağa: önden, arkadan, soldan. Kırmızı alan o kasın Fitlog'da parlayacağı bölge.</p>
   <div class="grid">{kartlar}</div>
@@ -792,39 +707,31 @@ def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     ap = argparse.ArgumentParser()
     ap.add_argument("--mpfb", required=True, help="mpfb2 deposundaki src/mpfb klasörü")
+    ap.add_argument("--doku", type=int, default=2048, help="doku boyutu (piksel)")
     ap.add_argument("--no-render", action="store_true", help="kontrol görsellerini üretme")
-    ap.add_argument("--genel", help="geliştirme için: her kası ayrı renkte gösteren resmi bu yola yaz")
+    ap.add_argument("--genel", help="geliştirme için: her kas grubunu ayrı renkte gösteren resmi bu yola yaz")
     args = ap.parse_args(argv)
 
     kas_anahtarlari, kas_adlari = kas_listesi()
-    with open(os.path.join(HERE, "kas-bolgeleri.json"), encoding="utf-8") as f:
-        tanim = json.load(f)
-
     mpfb_kur(os.path.abspath(args.mpfb))
-    ref, ref_iskelet = figur_uret(REFERANS_BEDEN, REFERANS_EK_HEDEF)
-    bolgeler = bolgeleri_hesapla(ref, ref_iskelet, tanim["kurallar"], tanim.get("duzeltmeler", {}), kas_anahtarlari)
     govde, iskelet = figur_uret(BEDEN, EK_HEDEF)
-    bolgeler = bolgeleri_tasi(govde, bolgeler, kas_anahtarlari)
-    sira = malzemeleri_ata(govde, bolgeler, kas_anahtarlari)
+    bas_degistir(govde)
+    grup_yol, sayilar = dokulari_uret(govde, iskelet, args.doku, kas_anahtarlari)
 
-    sayilar = {k: 0 for k in kas_anahtarlari}
-    for k in bolgeler:
-        if k:
-            sayilar[k] += 1
-    print("Kas başına yüz sayısı:")
+    print("Kas grubu başına doku pikseli:")
     for k in kas_anahtarlari:
-        print(f"  {k:10s} {sayilar[k]:5d}  {kas_adlari[k]}")
+        print(f"  {k:10s} {sayilar[k]:8d}  {kas_adlari[k]}")
     eksik = [k for k in kas_anahtarlari if sayilar[k] == 0]
     if eksik:
-        raise SystemExit(f"Hiç yüzü olmayan kas var: {eksik}")
+        raise SystemExit(f"Hiç pikseli olmayan kas grubu var: {eksik}")
     print(f"Köşe: {len(govde.data.vertices)}, yüz: {len(govde.data.polygons)}, kemik: {len(iskelet.data.bones)}")
 
     glb = os.path.join(ROOT, "models", "fitlog-body.glb")
     glb_yaz(govde, iskelet, glb)
-    print(f"GLB: {glb} ({os.path.getsize(glb) / 1e6:.2f} MB)")
+    print(f"GLB: {glb} ({os.path.getsize(glb) / 1e6:.2f} MB), kas grubu haritası: {grup_yol}")
 
     if not args.no_render:
-        kontrol_gorselleri(govde, sira, kas_adlari, kas_anahtarlari, sayilar, os.path.join(ROOT, "3d-kontrol"), args.genel)
+        kontrol_gorselleri(govde, grup_yol, kas_adlari, kas_anahtarlari, sayilar, os.path.join(ROOT, "3d-kontrol"), args.genel)
         print("Kontrol görselleri: 3d-kontrol/")
 
 

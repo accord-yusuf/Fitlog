@@ -31,8 +31,8 @@ jobs:
       - name: Blender kütüphaneleri
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libsm6 libxkbcommon0
 
-      - name: bpy ve Pillow
-        run: pip install "bpy==${BPY_VERSION}" pillow
+      - name: bpy, Pillow, SciPy
+        run: pip install "bpy==${BPY_VERSION}" pillow scipy
 
       - name: MPFB (CC0 varlıklar, GPL kod)
         run: |
@@ -47,5 +47,5 @@ jobs:
         with:
           name: fitlog-3d
           path: |
-            models/fitlog-body.glb
+            models/
             3d-kontrol/
