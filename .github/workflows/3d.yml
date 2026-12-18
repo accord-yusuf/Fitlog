@@ -1,0 +1,51 @@
+# Fitlog 3D: figürü ve kontrol görsellerini üretir.
+# Aşama 1: yalnızca üretimin GitHub'da çalıştığını doğrular, çıktıyı indirilebilir dosya olarak saklar.
+# Aşama 3'te çıktıyı depoya geri yazacak.
+name: 3d
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "3d/**"
+      - ".github/workflows/3d.yml"
+
+permissions:
+  contents: read
+
+env:
+  BPY_VERSION: "5.3.1"
+  MPFB_COMMIT: "232321450cb8f1090efb30dd70465c6749dc94d6"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Blender kütüphaneleri
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libxi6 libxxf86vm1 libxfixes3 libxrender1 libgl1 libsm6 libxkbcommon0
+
+      - name: bpy, Pillow, SciPy
+        run: pip install "bpy==${BPY_VERSION}" pillow scipy
+
+      - name: MPFB (CC0 varlıklar, GPL kod)
+        run: |
+          git init -q mpfb2 && cd mpfb2
+          git remote add origin https://github.com/makehumancommunity/mpfb2.git
+          git fetch -q --depth 1 origin "$MPFB_COMMIT" && git checkout -q FETCH_HEAD
+
+      - name: Üret
+        run: python 3d/build.py --mpfb mpfb2/src/mpfb
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fitlog-3d
+          path: |
+            models/
+            3d-kontrol/
