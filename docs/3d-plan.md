@@ -16,6 +16,19 @@ Bu dosya kararları ve sırayı tutar. Yeni bir oturum bu dosyayı okuyup kaldı
 - **Kapsam:** Önce tek hareket uçtan uca (Dumbbell Lateral Raise). Kalite yeterliyse kullanıcının programındaki 13 hareket. 900 hareketin hepsi hedef değil.
 - **Kredi tasarrufu:** Kısa, aşama başına bir oturum. Rutin tarif işlerinde daha hafif model (Sonnet). Kontrol, resim gidip gelmesiyle değil, sitedeki kontrol sayfasından yapılır.
 
+## Revizyon (2026-12-18)
+
+- **Tek renk figür.** Bütün vücut aynı gri. Kaslar yalnızca vücut şekliyle belli olur (MakeHuman kas değeri yüksek tutuldu). Hareket sırasında yalnızca çalışan bölge renk değiştirir. Çok renkli görünüm yalnızca geliştirirken sınır kontrolü içindir (`build.py --genel`), sitede yer almaz.
+
+## Aşama 1 bulguları (2026-12-18)
+
+- Blender ayrıca kurulmaz: PyPI'daki `bpy` paketi (5.3.1, Python 3.13) ekransız çalışıyor. Hem oturum ortamında hem Actions'ta `pip install bpy pillow` yeter.
+- MPFB, Blender eklentisi olarak kullanıcı eklenti klasörüne kopyalanıp `addon_utils.enable("bl_ext.user_default.mpfb")` ile açılıyor. Sürüm `.github/workflows/3d.yml` içinde sabit (`MPFB_COMMIT`).
+- İskelet: MPFB'nin `game_engine` iskeleti, 53 kemik. Kemik adları: `pelvis`, `spine_01..03`, `neck_01`, `head`, `clavicle_l/r`, `upperarm_l/r`, `lowerarm_l/r`, `hand_l/r`, parmaklar, `thigh_l/r`, `calf_l/r`, `foot_l/r`, `ball_l/r`. Aşama 2'deki tarifler bu adlara bağlanır.
+- Figür önü −Y, sol taraf +X, boy 1,73 m, kollar A duruşunda.
+- Kas bölgeleri yüz yüze kural ile atanıyor (`3d/kas-bolgeleri.json`): kemik, yükseklik, gövde çevresindeki açı, kol/bacak çevresindeki açı. Elle düzeltme için yüz numarası listesi var.
+- Çıktı: `models/fitlog-body.glb` 0,85 MB (13.524 köşe, 26 malzeme: `govde`, `goz`, `kas_<anahtar>`). Tam üretim 4 çekirdekte yaklaşık 15 saniye.
+
 ## Dosya düzeni (planlanan)
 
 ```
@@ -98,7 +111,7 @@ Ayrıntılı liste bu dosyanın sonunda değil, sohbette verildi. Özet:
 
 ## Durum
 
-- [ ] Aşama 1: Model ve kas bölgeleri
+- [ ] Aşama 1: Model ve kas bölgeleri (1–4 tamam, 5: kullanıcı kontrolü bekleniyor)
 - [ ] Aşama 2: Tarif sistemi ve ilk hareket
 - [ ] Aşama 3: GitHub otomasyonu
 - [ ] Aşama 4: Fitlog'da görüntüleyici
