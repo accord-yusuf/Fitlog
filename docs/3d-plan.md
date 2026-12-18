@@ -128,8 +128,8 @@ Ayrıntılı liste bu dosyanın sonunda değil, sohbette verildi. Özet:
 
 ## Durum
 
-- [ ] Aşama 1: Model ve kas bölgeleri (anatomik doku ve dokudan parlatma kullanıcı kontrolünde)
-- [ ] Aşama 2: Tarif sistemi ve ilk hareket
+- [x] Aşama 1: Model ve kas bölgeleri (2026-12-18; anatomik doku kullanıcı tarafından onaylandı)
+- [ ] Aşama 2: Tarif sistemi ve ilk hareket. Aşama 1'in çalışması `claude/youthful-hawking-foukfi` dalında; main'e alınmadıysa Aşama 2 bu daldan başlamalı.
 - [ ] Aşama 3: GitHub otomasyonu
 - [ ] Aşama 4: Fitlog'da görüntüleyici
 - [ ] Aşama 5: Programdaki 13 hareket
