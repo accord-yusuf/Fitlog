@@ -59,7 +59,10 @@ Bu dosya kararları ve sırayı tutar. Yeni bir oturum bu dosyayı okuyup kaldı
 
 ## Aşama 4 bulguları (2026-12-19)
 
-- Kullanıcı Aşama 2'yi onayladıktan sonra sonucu uygulamada görmek istedi. Bu yüzden Aşama 4, Aşama 3'ten önce yapıldı.
+- **Kullanıcı kararı (2026-12-19): 3D şimdilik uygulamaya eklenmez, yalnızca videolar üretilir.** Uygulamaya ekleme zamanını kullanıcı söyleyecek. Görüntüleyici yazıldı ve denendi, sonra `index.html` ve `sw.js` değişiklikleri geri alındı. Görüntüleyici dosyaları (`3d/uygulama/`, `vendor/three/`) depoda duruyor, uygulama onları yüklemiyor. Uygulamaya bağlamak için gereken kod 4faf500 numaralı işlemde (`index.html`: `X3D`, `x3dHTML`, `mount3d`, `x3d-play`, `x3d-skin`).
+- Diğer hareketlere (Aşama 5) kullanıcı söylemeden geçilmez. Şimdilik yalnızca Dumbbell Lateral Raise.
+- Video: `3d-kontrol/hareket/<id>.mp4`. Üç tekrar, 720 x 720, H.264. Kamera figürün çevresinde bir tur döner, çalışan kas parlar. `build.py` her üretimde yazar (`--video-yok` ile kapanır; ffmpeg gerekir).
+- Kullanıcı Aşama 2'yi onayladıktan sonra sonucu görmek istedi. Bu yüzden Aşama 4'ün görüntüleyici kısmı Aşama 3'ten önce yapıldı.
 - Görüntüleyici kaynağı `3d/uygulama/fitlog3d.js`. three.js r187 ile birlikte esbuild'le tek dosyaya paketlenir: `vendor/three/fitlog3d.min.js` (647 KB, sıkıştırılmış 167 KB; paketleme komutu dosyanın başında). Lisans `vendor/three/three.LICENSE.txt`.
 - Uygulama açılışta yalnızca `models/hareketler.json` dosyasını okur. Görüntüleyici ve model, tarifi olan bir hareketin ayrıntısı açılınca yüklenir ve bellekte kalır. Ayrıntıyı yeniden açmak anlıktır.
 - Hareket adı katalogdaki (CAT) takma adlarla da eşleşir ("Lateral Raise" gibi).
@@ -169,5 +172,5 @@ Ayrıntılı liste bu dosyanın sonunda değil, sohbette verildi. Özet:
 - [x] Aşama 1: Model ve kas bölgeleri (2026-12-18; anatomik doku kullanıcı tarafından onaylandı)
 - [x] Aşama 2: Tarif sistemi ve ilk hareket (2026-12-19; Dumbbell Lateral Raise formu kullanıcı tarafından onaylandı)
 - [ ] Aşama 3: GitHub otomasyonu
-- [ ] Aşama 4: Fitlog'da görüntüleyici. Görüntüleyici hazır (2026-12-19, `claude/blissful-faraday-r48nsq` dalı). Kalanlar: main'e alınması ve iPhone'da akıcılık kontrolü.
+- [ ] Aşama 4: Fitlog'da görüntüleyici. Görüntüleyici yazıldı ve denendi, ama kullanıcının kararıyla uygulamaya bağlanmadı (2026-12-19). Şimdilik yalnızca video üretiliyor. Kalanlar (kullanıcı isteyince): uygulamaya bağlamak ve iPhone'da akıcılık kontrolü.
 - [ ] Aşama 5: Programdaki 13 hareket

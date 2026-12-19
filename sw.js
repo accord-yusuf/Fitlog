@@ -1,6 +1,6 @@
 // Fitlog service worker: uygulamayı çevrimdışı açar.
-// Uygulama dosyalarını önbelleğe alır; yazı tiplerini ve 3D dosyalarını (vendor/three, models) ilk kullanımda saklar.
-const VERSION = 'fitlog-v4';
+// Uygulama dosyalarını önbelleğe alır, yazı tiplerini ilk kullanımda saklar.
+const VERSION = 'fitlog-v3';
 const SHELL = [
   './',
   './index.html',
