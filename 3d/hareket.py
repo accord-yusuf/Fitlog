@@ -103,7 +103,7 @@ def _acik(poz):
     return out
 
 
-def kareler(tarif):
+def kareler(tarif, fps=FPS):
     """Tarifi kare kare açı sözlüklerine çevirir. Pozlar arası yumuşak geçiş (başta ve sonda hız sıfır).
     Hareket döngüyle oynatılır, bu yüzden son poz başlangıçla aynı olmalıdır.
     Dönüş: (kareler, kare sayısı, pozların tam açı sözlükleri)."""
@@ -121,10 +121,10 @@ def kareler(tarif):
         raise SystemExit(f"{tarif['id']}: son poz başlangıçla aynı değil, döngü kapanmıyor: {fark}")
     sureler = [p["sure"] for p in tarif["pozlar"]]
     toplam = sum(sureler)
-    n = max(2, round(toplam * FPS))
+    n = max(2, round(toplam * fps))
     sonuc = []
     for i in range(n):  # son kare (= ilk kare) tekrar edilmez; oynatıcı döngüye sokar
-        t = i / FPS
+        t = i / fps
         j, bas = 0, 0.0
         while j < len(sureler) - 1 and t >= bas + sureler[j]:
             bas += sureler[j]

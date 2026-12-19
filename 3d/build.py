@@ -13,7 +13,7 @@ manken figürü üretir, kasları lifleri ve kirişleriyle dokuya çizer (anatom
   3d-kontrol/kaslar/<kas>.jpg     her kas grubu tek başına, uygulamadaki gibi vurgulu
   3d-kontrol/hareket/<id>.jpg     her hareketin başlangıç / orta / tepe pozları
   3d-kontrol/hareket/<id>.webp    hareketin döngü halinde oynayan görüntüsü
-  3d-kontrol/hareket/<id>.mp4     video: üç tekrar, kamera figürün çevresinde bir tur döner (ffmpeg gerekir)
+  3d-kontrol/hareket/<id>-<açı>.mp4  videolar, 60 kare/sn, sabit kamera, üç tekrar: capraz (45°), on, yan, arka (ffmpeg gerekir)
 
 Hareketler 3d/tarifler/*.json dosyalarından gelir (biçim: hareket.py).
 
@@ -744,42 +744,43 @@ TARIFLER = sorted(glob.glob(os.path.join(HERE, "tarifler", "*.json")))
 
 
 VIDEO = True  # --video-yok ile kapanır
+VIDEO_FPS = 60
 VIDEO_TEKRAR = 3
 VIDEO_BOYUT = 720
-VIDEO_ORNEK = 32
+VIDEO_ORNEK = 24
+# Sabit kameralar: ad, sayfadaki adı, kameradan figüre yön. Kamera perspektif (50 mm), göğüs hizasının biraz üstünde.
+VIDEO_ACILAR = [
+    ("capraz", "45° çapraz", Vector((1, 1, -0.13)).normalized()),
+    ("on", "karşıdan", Vector((0, 1, -0.13)).normalized()),
+    ("yan", "yandan", Vector((-1, 0, -0.13)).normalized()),
+    ("arka", "arkadan", Vector((0, -1, -0.13)).normalized()),
+]
+VIDEO_UZAKLIK = 3.0
 
 
-def video_yaz(yol, n, tekrar, cek, ana):
-    """Kareleri ffmpeg'e verip H.264 MP4 yazar (telefonlarda doğrudan oynar).
-    Kamera ana yönden başlar ve videonun sonunda bir turu tamamlar."""
+def video_yaz(yol, n, cek, gecici):
+    """Tek tekrarı kare kare çizer, ffmpeg ile VIDEO_TEKRAR kez döngüye sokup H.264 MP4 yazar.
+    Kamera sabit olduğu için tekrarlar birebir aynıdır; her kare bir kez çizilir."""
     import subprocess
-    import numpy as np
-    from mathutils import Matrix
     ff = shutil.which("ffmpeg")
     if not ff:
         print("Uyarı: ffmpeg yok, video üretilmedi")
-        return
-    sc = bpy.context.scene
-    eski = (sc.render.resolution_x, sc.render.resolution_y)
-    sc.render.resolution_x = sc.render.resolution_y = VIDEO_BOYUT
-    toplam = n * tekrar
-    islem = subprocess.Popen(
-        [ff, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{VIDEO_BOYUT}x{VIDEO_BOYUT}",
-         "-r", str(hareket.FPS), "-i", "-", "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-pix_fmt", "yuv420p",
-         "-movflags", "+faststart", yol],
-        stdin=subprocess.PIPE)
-    for i in range(toplam):
-        aci = 2 * math.pi * i / toplam
-        aci = aci - 0.35 * math.sin(aci)  # tur, başta ve sonda (ön çapraz görünümde) biraz yavaşlar
-        yon = Matrix.Rotation(aci, 3, "Z") @ ana
-        resim = cek(i, yon)
-        islem.stdin.write(np.asarray(resim.convert("RGB")).tobytes())
+        return False
+    klasor = os.path.join(gecici, "video")
+    shutil.rmtree(klasor, ignore_errors=True)
+    os.makedirs(klasor)
+    for i in range(n):
+        cek(i).convert("RGB").save(os.path.join(klasor, f"{i:04d}.png"))
         if i % 60 == 0:
-            print(f"  video {i}/{toplam}")
-    islem.stdin.close()
-    if islem.wait() != 0:
+            print(f"  {os.path.basename(yol)} {i}/{n}")
+    r = subprocess.run(
+        [ff, "-y", "-loglevel", "error", "-stream_loop", str(VIDEO_TEKRAR - 1), "-framerate", str(VIDEO_FPS),
+         "-i", os.path.join(klasor, "%04d.png"), "-c:v", "libx264", "-preset", "slow", "-crf", "20",
+         "-pix_fmt", "yuv420p", "-r", str(VIDEO_FPS), "-movflags", "+faststart", yol])
+    shutil.rmtree(klasor, ignore_errors=True)
+    if r.returncode != 0:
         raise SystemExit("ffmpeg video yazamadı")
-    sc.render.resolution_x, sc.render.resolution_y = eski
+    return True
 
 
 def kas_oranlari(ad):
@@ -807,14 +808,14 @@ def hareket_gorselleri(sc, kam, govde, km, cikis, kas_anahtarlari):
     kam.data.ortho_scale = 2.0
     hedef = Vector((0, 0, 0.9))
 
-    def kamera(yon):
-        kam.location = hedef - yon * 5
+    def kamera(yon, uzaklik=5):
+        kam.location = hedef - yon * uzaklik
         kam.rotation_euler = (-yon).to_track_quat("Z", "Y").to_euler()
 
-    def cek(aci, yon, ad, oranlar, ornek):
+    def cek(aci, yon, ad, oranlar, ornek, uzaklik=5):
         isk.uygula(aci)
         bpy.context.view_layer.update()
-        kamera(yon)
+        kamera(yon, uzaklik)
         _render_gri(sc, os.path.join(gecici, ad + ".png"), ornek)
         rgba = np.asarray(Image.open(os.path.join(gecici, ad + ".png")).convert("RGBA")).astype(np.float32) / 255
         idx = _render_id(sc, me, km, os.path.join(gecici, ad + "_id.png"))
@@ -848,13 +849,20 @@ def hareket_gorselleri(sc, kam, govde, km, cikis, kas_anahtarlari):
         resimler = [cek(kareler[i], ana, f"{t['id']}_a{i:03d}", oranlar, 16) for i in range(0, n, adim)]
         resimler[0].save(os.path.join(klasor, t["id"] + ".webp"), save_all=True, append_images=resimler[1:],
                          duration=round(1000 * adim / hareket.FPS), loop=0, quality=70, method=4)
-        # 3) Video (MP4): üç tekrar, kamera bu sürede figürün çevresinde bir tur döner
-        video = None
+        # 3) Videolar (MP4, 60 kare/sn): her açıdan sabit kamerayla üç tekrar
+        videolar = []
         if VIDEO:
-            video = os.path.join(klasor, t["id"] + ".mp4")
-            video_yaz(video, n, VIDEO_TEKRAR, lambda i, yon: cek(kareler[i % n], yon, "v", oranlar, VIDEO_ORNEK), ana)
-        sonuc.append({"id": t["id"], "ad": t["ad"], "sure": n / hareket.FPS, "video": bool(video)})
-        print(f"Hareket görseli: {t['id']} ({n} kare{', video' if video else ''})")
+            vk, vn, _ = hareket.kareler(t, VIDEO_FPS)
+            sc.render.resolution_x = sc.render.resolution_y = VIDEO_BOYUT
+            kam.data.type = "PERSP"
+            kam.data.lens = 50
+            for ad, baslik, yon in VIDEO_ACILAR:
+                vyol = os.path.join(klasor, f"{t['id']}-{ad}.mp4")
+                if video_yaz(vyol, vn, lambda i, yon=yon: cek(vk[i], yon, "v", oranlar, VIDEO_ORNEK, VIDEO_UZAKLIK), gecici):
+                    videolar.append((ad, baslik))
+            kam.data.type = "ORTHO"
+        sonuc.append({"id": t["id"], "ad": t["ad"], "sure": n / hareket.FPS, "videolar": videolar})
+        print(f"Hareket görseli: {t['id']} ({n} kare, {len(videolar)} video)")
     sc.render.resolution_x, sc.render.resolution_y, kam.data.ortho_scale = eski
     for o in bpy.data.objects:
         if o.name.startswith("ekipman_"):
@@ -868,7 +876,7 @@ def kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar, hareketler=()):
     hk = "".join(
         f'<section class="hareket"><h3>{html.escape(h["ad"])} <small>({h["sure"]:.1f} sn döngü)</small></h3>'
         f'<img src="hareket/{h["id"]}.webp" alt="{html.escape(h["ad"])}: döngü halinde hareket" class="dongu">'
-        + (f'<p><a href="hareket/{h["id"]}.mp4">Videoyu aç (MP4, figürün çevresinde bir tur)</a></p>' if h.get("video") else '') +
+        + (('<p>Videolar (60 kare/sn, üç tekrar): ' + ' · '.join(f'<a href="hareket/{h["id"]}-{a}.mp4">{b}</a>' for a, b in h["videolar"]) + '</p>') if h.get("videolar") else '') +
         f'<img src="hareket/{h["id"]}.jpg" alt="{html.escape(h["ad"])}: başlangıç, orta ve tepe pozları" loading="lazy">'
         f'</section>'
         for h in hareketler
