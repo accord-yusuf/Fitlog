@@ -57,6 +57,17 @@ Bu dosya kararları ve sırayı tutar. Yeni bir oturum bu dosyayı okuyup kaldı
 - Kontrol: `3d-kontrol/hareket/<id>.jpg` (6 poz) ve `<id>.webp` (döngü, saniyede 15 kare). Kas parlaması `index.html`'deki oranlardan.
 - GLB 1,64 MB (bir hareket ve iki dambılla). Tam üretim 4 çekirdekte yaklaşık 2 dakika.
 
+## Aşama 4 bulguları (2026-12-19)
+
+- Kullanıcı Aşama 2'yi onayladıktan sonra sonucu uygulamada görmek istedi. Bu yüzden Aşama 4, Aşama 3'ten önce yapıldı.
+- Görüntüleyici kaynağı `3d/uygulama/fitlog3d.js`. three.js r187 ile birlikte esbuild'le tek dosyaya paketlenir: `vendor/three/fitlog3d.min.js` (647 KB, sıkıştırılmış 167 KB; paketleme komutu dosyanın başında). Lisans `vendor/three/three.LICENSE.txt`.
+- Uygulama açılışta yalnızca `models/hareketler.json` dosyasını okur. Görüntüleyici ve model, tarifi olan bir hareketin ayrıntısı açılınca yüklenir ve bellekte kalır. Ayrıntıyı yeniden açmak anlıktır.
+- Hareket adı katalogdaki (CAT) takma adlarla da eşleşir ("Lateral Raise" gibi).
+- Kas parlaması kullanıcının kendi oranlarını da izler (`musclesFor`). Yöntem: kas grubu haritası en yakın pikselle okunur, 32 x 1 piksellik bir ağırlık dokusundan grubun gücü alınır, renk Fitlog kırmızısına karıştırılır ve hafif ışıma eklenir.
+- Ten seçimi kutunun altında (Gri / Ten), cihazda saklanır (`localStorage: fitlog3dTen`). Varsayılan gri.
+- Service worker 3D dosyalarını ilk kullanımda önbelleğe alır (stale-while-revalidate). Bir kez açıldıktan sonra internetsiz çalışır.
+- iPhone'da akıcılık henüz ölçülmedi. Masaüstü Chromium'da yazılım WebGL'iyle bile sorunsuz.
+
 ## Dosya düzeni
 
 ```
@@ -76,7 +87,8 @@ models/
   index.html            kullanıcının telefondan bakacağı kontrol sayfası
   hareket/<id>.jpg      başlangıç / orta / tepe pozları tek resimde
   hareket/<id>.webp     döngü halinde hareket
-vendor/three/           three.js ve GLB yükleyici (lisans dosyasıyla)
+vendor/three/           fitlog3d.min.js (görüntüleyici + three.js, paketli) ve lisans
+3d/uygulama/fitlog3d.js görüntüleyicinin kaynağı
 ```
 
 ## Tarif biçimi (Aşama 2'de kesinleşti)
@@ -155,7 +167,7 @@ Ayrıntılı liste bu dosyanın sonunda değil, sohbette verildi. Özet:
 ## Durum
 
 - [x] Aşama 1: Model ve kas bölgeleri (2026-12-18; anatomik doku kullanıcı tarafından onaylandı)
-- [ ] Aşama 2: Tarif sistemi ve ilk hareket. Kod ve Dumbbell Lateral Raise hazır (2026-12-19, `claude/blissful-faraday-r48nsq` dalı); kullanıcının form kontrolü bekleniyor.
+- [x] Aşama 2: Tarif sistemi ve ilk hareket (2026-12-19; Dumbbell Lateral Raise formu kullanıcı tarafından onaylandı)
 - [ ] Aşama 3: GitHub otomasyonu
-- [ ] Aşama 4: Fitlog'da görüntüleyici
+- [ ] Aşama 4: Fitlog'da görüntüleyici. Görüntüleyici hazır (2026-12-19, `claude/blissful-faraday-r48nsq` dalı). Kalanlar: main'e alınması ve iPhone'da akıcılık kontrolü.
 - [ ] Aşama 5: Programdaki 13 hareket

@@ -403,6 +403,11 @@ textarea.in{padding:10px 12px;min-height:88px;font:500 14px/1.4 ui-monospace,Men
 .sp-d{fill:var(--accent)}
 .ex-mus{font-size:13px;font-weight:600;color:var(--accent-text);margin-top:2px}
 .ex-sheet-t{text-transform:none!important;letter-spacing:.01em!important;font-size:25px!important;line-height:1.1;padding-right:8px;overflow-wrap:anywhere}
+.x3d-box{position:relative;height:min(62vh,440px);border-radius:14px;background:radial-gradient(ellipse at 50% 40%,rgba(127,127,127,.12),transparent 75%);overflow:hidden}
+.x3d-msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:16px}
+.x3d-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.x3d-bar .seg{flex:0 0 auto;grid-template-columns:repeat(2,minmax(0,1fr));min-width:120px}
+.x3d-bar .seg button{padding:0 14px}
 .chart{position:relative;touch-action:pan-y;-webkit-user-select:none;user-select:none;min-height:190px}
 .chart svg{display:block;width:100%;height:auto;overflow:visible}
 .chart .grid{stroke:var(--line);stroke-width:1}
@@ -1315,6 +1320,38 @@ function viewProgress() {
 }
 
 /* ---- Hareket ayrıntısı (alt panel) ---- */
+/* 3D hareket: models/hareketler.json'da tarifi olan harekette döndürülebilir figür (vendor/three/fitlog3d.min.js).
+   Görüntüleyici yalnızca hareket ayrıntısı açılınca yüklenir. */
+const X3D = { list: null, mod: null, play: true, skin: localStorage.getItem('fitlog3dTen') === 'ten' ? 'ten' : 'gri' };
+fetch('models/hareketler.json').then(r => r.ok ? r.json() : null).then(j => {
+  if (!j || !Array.isArray(j.hareketler)) return;
+  X3D.list = new Map(j.hareketler.map(h => [mKey(h.ad), h]));
+  if (sheetOpen && sheet.kind === 'ex') renderSheetIfOpen();
+}).catch(() => {});
+function anim3d(name) {
+  if (!X3D.list) return null;
+  const c = catFor(name);
+  return (c && X3D.list.get(mKey(c.n))) || X3D.list.get(mKey(name)) || null;
+}
+function x3dHTML(name) {
+  const a = anim3d(name); if (!a) return '';
+  return `<section>
+      <div class="x3d-box" id="ex3d"><div class="x3d-msg small muted">3D hareket yükleniyor…</div></div>
+      <div class="x3d-bar">
+        <button type="button" class="btn" data-act="x3d-play" aria-pressed="${!X3D.play}">${X3D.play ? 'Durdur' : 'Oynat'}</button>
+        <div class="seg" role="group" aria-label="Figür rengi">${[['gri', 'Gri'], ['ten', 'Ten']].map(([k, t]) => `<button type="button" data-act="x3d-skin" data-s="${k}" aria-pressed="${X3D.skin === k}">${t}</button>`).join('')}</div>
+        <span class="small muted">Sürükleyerek döndür</span>
+      </div>
+    </section>`;
+}
+function mount3d() {
+  const box = document.getElementById('ex3d'); if (!box) return;
+  const a = anim3d(sheet.ex); if (!a) return;
+  const opts = { hareket: a, kaslar: musclesFor(sheet.ex) || {}, mg: MG.map(([k]) => k), ten: X3D.skin, oyna: X3D.play };
+  (X3D.mod ? Promise.resolve(X3D.mod) : import('./vendor/three/fitlog3d.min.js'))
+    .then(m => { X3D.mod = m; return m.ac(box, opts); })
+    .catch(() => { if (box.isConnected) box.innerHTML = '<div class="x3d-msg small muted">3D hareket bu cihazda açılamadı.</div>'; });
+}
 function niceTicks(lo, hi, n = 4) {
   if (lo === hi) { const d = Math.abs(lo) * 0.1 || 1; lo -= d; hi += d; }
   const raw = (hi - lo) / (n - 1), mag = 10 ** Math.floor(Math.log10(raw));
@@ -1377,6 +1414,7 @@ function exSheetHTML() {
   <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <div class="sheet-head"><h2 id="sheetTitle" class="ex-sheet-t">${esc(h ? h.name : name)}</h2><button type="button" class="icon-btn" id="sheetX" data-act="sheet-close" aria-label="Kapat">${IC.x}</button></div>
     <div class="sheet-body">
+      ${x3dHTML(name)}
       ${top}
       <section>
         <h3 class="h2">Çalıştırdığı kaslar</h3>
@@ -1959,6 +1997,7 @@ function openSheet(kind, opts) {
 }
 function closeSheet() {
   sheetOpen = false;
+  if (X3D.mod) X3D.mod.kapat();
   const sh = $('#sheet'); sh.hidden = true; sh.innerHTML = '';
   setInert(false);
   const back = sheet.kind === 'settings' ? $('#gear') : sheet.retKey ? $(`#main [data-key="${CSS.escape(sheet.retKey)}"]`) : null;
@@ -1975,7 +2014,7 @@ function renderSheetIfOpen(focusSel) {
   afterSheet();
   const f = focusSel && $('#sheet ' + focusSel); if (f) f.focus({ preventScroll: true });
 }
-function afterSheet() { if (sheet.kind === 'ex') drawChart(); else if (sheet.kind === 'search') paintSearch(); }
+function afterSheet() { if (sheet.kind === 'ex') { drawChart(); mount3d(); } else if (sheet.kind === 'search') paintSearch(); }
 const defaultMetric = name => { const h = exHistory().get(keyName(name)); return h && h.bw ? 'reps' : 'e1rm'; };
 
 /* ================= Eylemler ================= */
@@ -2112,6 +2151,16 @@ const handlers = {
   'ex-open'(el) {
     const name = el.dataset.name;
     openSheet('ex', { ex: name, metric: defaultMetric(name), edit: el.dataset.edit === '1', retKey: el.dataset.key || null });
+  },
+  'x3d-play'(el) {
+    X3D.play = !X3D.play;
+    if (X3D.mod) X3D.mod.oynat(X3D.play);
+    el.textContent = X3D.play ? 'Durdur' : 'Oynat'; el.setAttribute('aria-pressed', String(!X3D.play));
+  },
+  'x3d-skin'(el) {
+    X3D.skin = el.dataset.s; localStorage.setItem('fitlog3dTen', X3D.skin);
+    if (X3D.mod) X3D.mod.tenSec(X3D.skin);
+    document.querySelectorAll('[data-act="x3d-skin"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.s === X3D.skin)));
   },
   'ex-metric'(el) { sheet.metric = el.dataset.m; renderSheetIfOpen(`[data-m="${el.dataset.m}"]`); },
   'mus-edit'() { sheet.edit = true; renderSheetIfOpen('select[data-mg]'); },
