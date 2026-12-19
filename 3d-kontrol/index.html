@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fitlog 3D kontrol: kas bölgeleri</title>
+<title>Fitlog 3D kontrol: kas bölgeleri ve hareketler</title>
 <meta name="claude:search" content="Fitlog 3D figürünün kontrol sayfası. Kasları lifleri ve kirişleriyle çizilmiş gri anatomik figürün önden, arkadan ve yandan görünümleri; her kartta bir kas grubu kırmızıyla vurgulu. Écorché, kas haritası, anatomi kontrol listesi.">
 <style>
   :root { color-scheme: dark; --bg:#121212; --fg:#eee; --mut:#a8a8a8; --card:#1b1b1b; --line:#2c2c2c; }
@@ -17,12 +17,19 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
   figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
   figcaption { padding: 6px 4px 0; font-size: .95rem; }
+  h3 { font-size: 1rem; margin: 18px 0 8px; }
+  h3 small { color: var(--mut); font-weight: normal; }
+  .hareket img { margin-bottom: 10px; }
+  .hareket img.dongu { max-width: 400px; width: 100%; }
 </style>
 </head>
 <body>
 <main>
   <h1>3D figür kontrolü</h1>
   <p>Kaslar lifleri, kirişleri ve aralarındaki oluklarla çizildi. Uygulamada yalnızca çalışan kas renk değiştirir. Bir kasın yeri ya da görünümü yanlışsa kart numarasını ve neyin yanlış olduğunu yazın.</p>
+  <h2>Hareketler</h2>
+  <p>Üstteki görüntü hareketi döngü halinde oynatır. Alttaki resimde üst sıra: başlangıç, orta, tepe (önden çapraz); alt sıra: başlangıç soldan, tepe önden, tepe soldan. Kırmızı tonu uygulamadaki kas oranını gösterir: ana kas güçlü, yardımcı kas soluk. Form yanlışsa hareketin adını ve neyin yanlış olduğunu yazın (örneğin "tepede kol daha yüksek", "dirsek daha bükük").</p>
+  <section class="hareket"><h3>Dumbbell Lateral Raise <small>(3.9 sn döngü)</small></h3><img src="hareket/dumbbell-lateral-raise.webp" alt="Dumbbell Lateral Raise: döngü halinde hareket" class="dongu"><img src="hareket/dumbbell-lateral-raise.jpg" alt="Dumbbell Lateral Raise: başlangıç, orta ve tepe pozları" loading="lazy"></section>
   <h2>Figür: gri</h2>
   <img src="figur-gri.jpg" alt="Gri anatomik figür önden, arkadan ve soldan">
   <h2>Figür: ten rengi</h2>

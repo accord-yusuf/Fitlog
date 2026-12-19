@@ -44,42 +44,68 @@ Bu dosya kararları ve sırayı tutar. Yeni bir oturum bu dosyayı okuyup kaldı
 - MPFB, Blender eklentisi olarak kullanıcı eklenti klasörüne kopyalanıp `addon_utils.enable("bl_ext.user_default.mpfb")` ile açılıyor. Sürüm `.github/workflows/3d.yml` içinde sabit (`MPFB_COMMIT`).
 - İskelet: MPFB'nin `game_engine` iskeleti, 53 kemik. Kemik adları: `pelvis`, `spine_01..03`, `neck_01`, `head`, `clavicle_l/r`, `upperarm_l/r`, `lowerarm_l/r`, `hand_l/r`, parmaklar, `thigh_l/r`, `calf_l/r`, `foot_l/r`, `ball_l/r`. Aşama 2'deki tarifler bu adlara bağlanır.
 - Figür önü −Y, sol taraf +X, boy 1,73 m, kollar A duruşunda.
-- Çıktı: `models/fitlog-body.glb` 1,6 MB (10.697 köşe, tek malzeme, 2048 piksellik renk ve normal haritası) ve `models/fitlog-kas-grup.png`. Tam üretim 4 çekirdekte yaklaşık 60 saniye. Gerekenler: `pip install bpy pillow scipy`.
+- Çıktı (Aşama 1 sonu): `models/fitlog-body.glb` 1,6 MB (10.697 köşe, tek malzeme, 2048 piksellik renk ve normal haritası) ve `models/fitlog-kas-grup.png`. Tam üretim 4 çekirdekte yaklaşık 60 saniye. Gerekenler: `pip install bpy pillow scipy`.
 
-## Dosya düzeni (planlanan)
+## Aşama 2 bulguları (2026-12-19)
+
+- Animasyon kurucu `3d/hareket.py`. Dinlenme duruşu (A duruşu, dirsekler öne 46° bükük) önce nötr duruşa çevrilir; nötr çerçeve kemiklerin kendi eksenlerinden değil, eklem konumlarından hesaplanır (dirsek ekseni, başparmak yönü). Anatomik açılar bu çerçevede dünya eksenleriyle tanımlı dönmelerdir ve zincir boyunca çarpılır, sonra kemik poz dönmesine çevrilir. Kemik eksenlerinin (roll) kafa karışıklığı tariflere sızmaz.
+- Omuz: kaldırma düzleminde en kısa yoldan salınım. Yana açışın tepesinde avuç kendiliğinden aşağı bakar. Kol açısı gövdeye göredir; kürek kemiği (köprücük) ayrı eklemdir.
+- Ön kol dönmesinin yarısı ön kola, yarısı ele verilir (bilekte ve dirsekte deri burulması azalır).
+- Kol yere paralelken omuz tepesinde çöküntü oluşuyor (iskelet ağırlıkları). Köprücüğü 12° kaldırmak (`kurek_kaldir`) bunu büyük ölçüde gideriyor; gerçek omuz ritmine de uygun. Daha yüksek kollu hareketlerde (shoulder press) bu tekrar kontrol edilmeli.
+- Animasyon kare kare hesaplanıp anahtarlanır (30 kare/sn), açı uzayında ara değerlenir. GLB'ye "ACTIONS" kipinde yazılır, her tarif bir animasyon. GLB yeniden açılarak doğrulandı.
+- Dambıl: altıgen başlı (yaklaşık 10 kg ölçüsü), el kemiğine bağlı ayrı düğüm. Parmaklar `kavrama` ile sapı sarar.
+- Kontrol: `3d-kontrol/hareket/<id>.jpg` (6 poz) ve `<id>.webp` (döngü, saniyede 15 kare). Kas parlaması `index.html`'deki oranlardan.
+- GLB 1,64 MB (bir hareket ve iki dambılla). Tam üretim 4 çekirdekte yaklaşık 2 dakika.
+
+## Dosya düzeni
 
 ```
 3d/
   build.py              Blender'da ekransız çalışan genel komut dosyası
-  kas-bolgeleri.json    24 kas grubunun modeldeki sınırları ve elle düzeltmeler
+  hareket.py            tarifleri iskelet animasyonuna çevirir, ekipman
+  kaslar.py, anatomi.py, doku.py   anatomik doku
   tarifler/
     dumbbell-lateral-raise.json
     ...
 .github/workflows/3d.yml  tarif ya da build.py değişince modeli üretir
 models/
-  fitlog-body.glb       model + kas bölgeleri + tüm hareket animasyonları
+  fitlog-body.glb       model + doku + tüm hareket animasyonları + ekipman
+  fitlog-kas-grup.png   kas grubu haritası (parlatma için)
+  hareketler.json       animasyon listesi: ad, süre, ekipman, kamera
 3d-kontrol/
   index.html            kullanıcının telefondan bakacağı kontrol sayfası
-  <hareket>.jpg         başlangıç / orta / tepe pozları tek resimde
+  hareket/<id>.jpg      başlangıç / orta / tepe pozları tek resimde
+  hareket/<id>.webp     döngü halinde hareket
 vendor/three/           three.js ve GLB yükleyici (lisans dosyasıyla)
 ```
 
-## Tarif biçimi (taslak)
+## Tarif biçimi (Aşama 2'de kesinleşti)
+
+Dosya: `3d/tarifler/<id>.json`. `id` dosya adıdır ve animasyonun GLB'deki adı olur. `ad`, `index.html`'deki hareket kataloğundaki (CAT) adla aynı olmalı: kontrol görselindeki kas parlaması oradaki oranlardan gelir.
 
 ```json
 {
   "ad": "Dumbbell Lateral Raise",
-  "ekipman": ["dumbbell_sag", "dumbbell_sol"],
-  "baslangic": { "omuz_yana": 5, "dirsek": 15 },
+  "ekipman": ["dumbbell_sol", "dumbbell_sag"],
+  "kamera": "on_capraz",
+  "baslangic": { "kavrama": 1, "govde_one": 6, "omuz_kaldir": 14, "omuz_duzlem": 30, "dirsek": 18 },
   "pozlar": [
-    { "sure": 2.0, "omuz_yana": 85, "dirsek": 15 },
-    { "sure": 2.0, "omuz_yana": 5, "dirsek": 15 }
-  ],
-  "kamera": "on_capraz"
+    { "sure": 1.3, "omuz_kaldir": 88, "omuz_duzlem": 25, "dirsek": 22, "kurek_kaldir": 12 },
+    { "sure": 0.4 },
+    { "sure": 1.8, "omuz_kaldir": 14, "omuz_duzlem": 30, "dirsek": 18, "kurek_kaldir": 0 },
+    { "sure": 0.4 }
+  ]
 }
 ```
 
-Eklem adları ve açı yönleri Aşama 2'de kesinleşir. Ekipman (dambıl, bar, kablo makinesi, sehpa) basit geometrik şekillerle temsil edilir.
+- Açılar derece. Sıfır = nötr duruş: dik, kollar iki yanda sarkık, dirsek düz, avuç bacağa bakar.
+- Bir poz yalnızca değişen eklemleri yazar; yazılmayanlar önceki pozdan kalır. Boş poz (`{ "sure": 0.4 }`) bekleme demektir.
+- Pozlar arası geçiş yumuşaktır (her pozda hız sıfır). Son poz başlangıçla aynı olmalı, yoksa üretim durur (döngü kapanmaz).
+- Kol ve bacak eklemleri iki tarafa birden uygulanır; tek taraf için `_sol` / `_sag` eki (`dirsek_sol`).
+- Eklemler: `govde_one`, `govde_yana`, `govde_dondur`, `bas_one`, `kurek_kaldir`, `kurek_one`, `omuz_kaldir` (0 aşağı, 90 yere paralel), `omuz_duzlem` (0 tam yandan, 90 tam önden), `omuz_dondur` (içe +), `dirsek`, `onkol_dondur` (avuç aşağı/arkaya +), `bilek`, `kavrama` (0 açık el, 1 yumruk), `kalca`, `kalca_yana`, `diz`, `ayak_bilegi`. Yönlerin tam tanımı `3d/hareket.py` başında.
+- Kamera: `on_capraz`, `arka_capraz`, `on`, `yan`. Kontrol görselinin ve uygulamadaki ilk görünümün yönü.
+- Ekipman: `<tür>_<taraf>`. Şimdilik `dumbbell`. GLB'de `ekipman_dumbbell_sol` adıyla el kemiğine bağlı düğüm olarak durur; uygulama hareketin listesindeki ekipmanı gösterir, gerisini gizler (`models/hareketler.json`).
+- Henüz yok: oturma, yatma, gövdeyi öne yatırma gibi kök (leğen) hareketleri ve kablo, bar, sehpa, makine. Aşama 5'teki makineli ve oturarak yapılan hareketler için eklenecek.
 
 ## Aşamalar
 
@@ -129,7 +155,7 @@ Ayrıntılı liste bu dosyanın sonunda değil, sohbette verildi. Özet:
 ## Durum
 
 - [x] Aşama 1: Model ve kas bölgeleri (2026-12-18; anatomik doku kullanıcı tarafından onaylandı)
-- [ ] Aşama 2: Tarif sistemi ve ilk hareket. Aşama 1'in çalışması `claude/youthful-hawking-foukfi` dalında; main'e alınmadıysa Aşama 2 bu daldan başlamalı.
+- [ ] Aşama 2: Tarif sistemi ve ilk hareket. Kod ve Dumbbell Lateral Raise hazır (2026-12-19, `claude/blissful-faraday-r48nsq` dalı); kullanıcının form kontrolü bekleniyor.
 - [ ] Aşama 3: GitHub otomasyonu
 - [ ] Aşama 4: Fitlog'da görüntüleyici
 - [ ] Aşama 5: Programdaki 13 hareket

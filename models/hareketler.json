@@ -1,0 +1,15 @@
+{
+  "fps": 30,
+  "hareketler": [
+    {
+      "id": "dumbbell-lateral-raise",
+      "ad": "Dumbbell Lateral Raise",
+      "sure": 3.9,
+      "ekipman": [
+        "ekipman_dumbbell_sol",
+        "ekipman_dumbbell_sag"
+      ],
+      "kamera": "on_capraz"
+    }
+  ]
+}

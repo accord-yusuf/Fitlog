@@ -1,0 +1,20 @@
+{
+  "ad": "Dumbbell Lateral Raise",
+  "ekipman": ["dumbbell_sol", "dumbbell_sag"],
+  "kamera": "on_capraz",
+  "baslangic": {
+    "kavrama": 1,
+    "govde_one": 6,
+    "omuz_kaldir": 14,
+    "omuz_duzlem": 30,
+    "omuz_dondur": 0,
+    "dirsek": 18,
+    "kurek_kaldir": 0
+  },
+  "pozlar": [
+    { "sure": 1.3, "omuz_kaldir": 88, "omuz_duzlem": 25, "dirsek": 22, "kurek_kaldir": 12 },
+    { "sure": 0.4 },
+    { "sure": 1.8, "omuz_kaldir": 14, "omuz_duzlem": 30, "dirsek": 18, "kurek_kaldir": 0 },
+    { "sure": 0.4 }
+  ]
+}

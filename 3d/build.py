@@ -6,10 +6,15 @@ manken figürü üretir, kasları lifleri ve kirişleriyle dokuya çizer (anatom
 
   models/fitlog-body.glb          model + iskelet + doku (renk ve normal haritası)
   models/fitlog-kas-grup.png      kas grubu haritası: piksel = grup numarası x 10 (Fitlog MG sırası, 0 = yok)
+  models/hareketler.json          GLB'deki animasyonların listesi (ad, süre, gösterilecek ekipman)
   3d-kontrol/index.html           telefondan bakılacak kontrol sayfası
   3d-kontrol/figur-gri.jpg        figür gri, önden / arkadan / yandan
   3d-kontrol/figur-ten.jpg        figür ten renginde
   3d-kontrol/kaslar/<kas>.jpg     her kas grubu tek başına, uygulamadaki gibi vurgulu
+  3d-kontrol/hareket/<id>.jpg     her hareketin başlangıç / orta / tepe pozları
+  3d-kontrol/hareket/<id>.webp    hareketin döngü halinde oynayan görüntüsü
+
+Hareketler 3d/tarifler/*.json dosyalarından gelir (biçim: hareket.py).
 
 Kullanım:
   python 3d/build.py --mpfb /yol/mpfb2/src/mpfb [--doku 2048] [--no-render]
@@ -18,6 +23,7 @@ Gerekenler: pip install bpy pillow scipy  (bpy'nin Python sürümüyle aynı Pyt
 """
 import argparse
 import bisect
+import glob
 import html
 import importlib
 import json
@@ -32,10 +38,13 @@ import addon_utils
 import bmesh
 from mathutils import Vector
 
+ISKELET = None  # hareket.Iskelet, main() kurar
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.join(ROOT, "3d")
 sys.path.insert(0, HERE)
 URETIM = os.path.join(HERE, ".uretim")  # ara doku dosyaları (git'e girmez)
+
+import hareket  # noqa: E402  (3d/ klasörü yola eklendikten sonra)
 
 # Beden: MakeHuman makro değerleri (0..1). gender 1 = erkek.
 # Hedef görünüm: 183 cm, 90 kg, yaklaşık %7 yağ; geniş omuz, V gövde, ince bel.
@@ -437,18 +446,27 @@ def dokulari_uret(govde, iskelet, N, kas_anahtarlari):
     return grup_yol, sayilar
 
 
-def glb_yaz(govde, iskelet, yol):
+def glb_yaz(govde, iskelet, yol, ekipman=()):
     os.makedirs(os.path.dirname(yol), exist_ok=True)
     bpy.ops.object.select_all(action="DESELECT")
-    govde.select_set(True)
-    iskelet.select_set(True)
+    for o in (govde, iskelet, *ekipman):
+        o.select_set(True)
     bpy.context.view_layer.objects.active = iskelet
+    for pb in iskelet.pose.bones:  # GLB dinlenme duruşunda yazılır; hareketler animasyondadır
+        pb.rotation_quaternion = (1, 0, 0, 0)
+        pb.location = (0, 0, 0)
+    bpy.context.scene.render.fps = hareket.FPS
+    var = bool(iskelet.animation_data and iskelet.animation_data.nla_tracks)
     bpy.ops.export_scene.gltf(
         filepath=yol,
         export_format="GLB",
         use_selection=True,
         export_skins=True,
-        export_animations=False,
+        export_animations=var,
+        export_animation_mode="ACTIONS",
+        export_force_sampling=True,
+        export_frame_step=1,
+        export_anim_slide_to_zero=True,
         export_morph=False,
         export_texcoords=True,
         export_materials="EXPORT",
@@ -542,19 +560,19 @@ def _ton_kaldir(m, karis, kaynak):
     nt.nodes.remove(karis)
 
 
-def kontrol_gorselleri(govde, grup_yol, kas_adlari, kas_anahtarlari, sayilar, cikis, genel_yol=None):
+ZEMIN = (0.086, 0.086, 0.09)
+
+
+def _birlestir(rgb, alfa):
     import numpy as np
-    from PIL import Image
+    return rgb * alfa[..., None] + np.array(ZEMIN) * (1 - alfa[..., None])
 
-    zemin = np.array([0.086, 0.086, 0.09])
-    os.makedirs(os.path.join(cikis, "kaslar"), exist_ok=True)
-    gecici = os.path.join(URETIM, "kontrol")
-    os.makedirs(gecici, exist_ok=True)
-    sc, kam = _sahne_kur(govde)
-    me = govde.data
-    asil = me.materials[0]
 
-    # Kimlik malzemesi: kas grubu haritasını düz renk olarak gösterir (en yakın piksel, ışık yok)
+def _kimlik_malzemesi(grup_yol):
+    """Kas grubu haritasını düz renk olarak gösteren malzeme (en yakın piksel, ışık yok)."""
+    km = bpy.data.materials.get("kimlik")
+    if km:
+        return km
     km = bpy.data.materials.new("kimlik")
     km.use_nodes = True
     nt = km.node_tree
@@ -567,39 +585,108 @@ def kontrol_gorselleri(govde, grup_yol, kas_adlari, kas_anahtarlari, sayilar, ci
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     nt.links.new(tx.outputs["Color"], em.inputs["Color"])
     nt.links.new(em.outputs[0], out.inputs[0])
+    return km
+
+
+def _siyah_malzeme():
+    m = bpy.data.materials.get("kimlik_siyah")
+    if m:
+        return m
+    m = bpy.data.materials.new("kimlik_siyah")
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    em = nt.nodes.new("ShaderNodeEmission")
+    em.inputs["Color"].default_value = (0, 0, 0, 1)
+    nt.links.new(em.outputs[0], nt.nodes.new("ShaderNodeOutputMaterial").inputs[0])
+    return m
+
+
+def _render_gri(sc, yol, ornek=48):
+    sc.cycles.samples = ornek
+    sc.cycles.use_denoising = True
+    sc.render.filter_size = 1.5
+    sc.view_settings.view_transform = "Standard"
+    _render(sc, yol)
+
+
+def _render_id(sc, me, km, yol):
+    """Kas grubu kimlik görüntüsü: her piksel için grup numarası (0 = kas yok, -1 = boş). Ekipman siyah (0) çizilir."""
+    import numpy as np
+    from PIL import Image
+    asil = me.materials[0]
+    ekipman = [o for o in bpy.data.objects if o.name.startswith("ekipman_") and not o.hide_render]
+    eski = {o.name: list(o.data.materials) for o in ekipman}
+    siyah = _siyah_malzeme()
+    for o in ekipman:
+        for i in range(len(o.data.materials)):
+            o.data.materials[i] = siyah
+    me.materials[0] = km
+    sc.cycles.samples = 1
+    sc.cycles.use_denoising = False
+    sc.render.filter_size = 0.01
     ham_var = "Raw" in [e.identifier for e in sc.view_settings.bl_rna.properties["view_transform"].enum_items]
+    sc.view_settings.view_transform = "Raw" if ham_var else "Standard"
+    _render(sc, yol)
+    me.materials[0] = asil
+    for o in ekipman:
+        for i, m in enumerate(eski[o.name]):
+            o.data.materials[i] = m
+    sc.view_settings.view_transform = "Standard"
+    idr = np.asarray(Image.open(yol).convert("RGBA"))
+    v = idr[..., 0].astype(np.float64) / 255
+    if not ham_var:  # Standard görünümde sRGB'den doğrusala
+        v = np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
+    idx = np.rint(v * 255 / 10).astype(np.int32)
+    idx[idr[..., 3] < 128] = -1
+    return idx
+
+
+def _parlat(rgba, idx, oranlar, kas_anahtarlari):
+    """Uygulamadaki gibi: çalışan kas, orana göre Fitlog kırmızısıyla boyanır (ana kas güçlü, yardımcı soluk)."""
+    import numpy as np
+    rgb = rgba[..., :3].copy()
+    lum = rgb.mean(-1, keepdims=True)
+    kirmizi = np.clip(np.array(VURGU) / 255 * (0.05 + 1.65 * lum), 0, 1)
+    for i, k in enumerate(kas_anahtarlari):
+        o = oranlar.get(k, 0)
+        if o <= 0:
+            continue
+        m = idx == i + 1
+        g = 0.88 * min(1.0, o)
+        rgb[m] = (g * kirmizi + (1 - g) * rgb)[m]
+    return _birlestir(rgb, rgba[..., 3])
+
+
+def kontrol_gorselleri(govde, grup_yol, kas_adlari, kas_anahtarlari, sayilar, cikis, genel_yol=None):
+    import numpy as np
+    from PIL import Image
+
+    os.makedirs(os.path.join(cikis, "kaslar"), exist_ok=True)
+    gecici = os.path.join(URETIM, "kontrol")
+    os.makedirs(gecici, exist_ok=True)
+    sc, kam = _sahne_kur(govde)
+    me = govde.data
+    asil = me.materials[0]
+
+    km = _kimlik_malzemesi(grup_yol)
+    ekipman = [o for o in bpy.data.objects if o.name.startswith("ekipman_")]
+    for o in ekipman:  # figür görsellerinde ekipman yok
+        o.hide_render = True
 
     gri, ten, idler = {}, {}, {}
     for ad, yon in GORUNUMLER:
         _kamera_yerlestir(kam, yon)
-        me.materials[0] = asil
-        sc.cycles.samples = 48
-        sc.cycles.use_denoising = True
-        sc.render.filter_size = 1.5
-        sc.view_settings.view_transform = "Standard"
-        _render(sc, os.path.join(gecici, ad + "_gri.png"))
+        _render_gri(sc, os.path.join(gecici, ad + "_gri.png"))
         karis, kaynak = _ton_ekle(asil, _lin(TENLER["ten"]))
         _render(sc, os.path.join(gecici, ad + "_ten.png"))
         _ton_kaldir(asil, karis, kaynak)
-        me.materials[0] = km
-        sc.cycles.samples = 1
-        sc.cycles.use_denoising = False
-        sc.render.filter_size = 0.01
-        sc.view_settings.view_transform = "Raw" if ham_var else "Standard"
-        _render(sc, os.path.join(gecici, ad + "_id.png"))
-        me.materials[0] = asil
         for hedef, dosya in ((gri, "_gri.png"), (ten, "_ten.png")):
             hedef[ad] = np.asarray(Image.open(os.path.join(gecici, ad + dosya)).convert("RGBA")).astype(np.float32) / 255
-        idr = np.asarray(Image.open(os.path.join(gecici, ad + "_id.png")).convert("RGBA"))
-        v = idr[..., 0].astype(np.float64) / 255
-        if not ham_var:  # Standard görünümde sRGB'den doğrusala
-            v = np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
-        idx = np.rint(v * 255 / 10).astype(np.int32)
-        idx[idr[..., 3] < 128] = -1
-        idler[ad] = idx
+        idler[ad] = _render_id(sc, me, km, os.path.join(gecici, ad + "_id.png"))
 
     def birlestir(rgb, alfa):
-        return rgb * alfa[..., None] + zemin * (1 - alfa[..., None])
+        return _birlestir(rgb, alfa)
 
     def kirp(dizi, kenar=12):
         return dizi[kenar:-kenar, :]
@@ -641,10 +728,108 @@ def kontrol_gorselleri(govde, grup_yol, kas_adlari, kas_anahtarlari, sayilar, ci
         res = res.resize((res.width // 2, res.height // 2), Image.LANCZOS)
         res.save(os.path.join(cikis, "kaslar", k + ".jpg"), quality=84)
     shutil.rmtree(gecici, ignore_errors=True)
-    kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar)
+    hareketler = hareket_gorselleri(sc, kam, govde, km, cikis, kas_anahtarlari) if TARIFLER else []
+    kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar, hareketler)
 
 
-def kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar):
+# Hareket görsellerinin kameraları (kameradan figüre yön). Tarifteki "kamera" alanı ana görünümü seçer.
+KAMERALAR = {
+    "on_capraz": Vector((0.6, 1, -0.12)).normalized(),
+    "arka_capraz": Vector((0.6, -1, -0.12)).normalized(),
+    "on": Vector((0, 1, 0)),
+    "yan": Vector((-1, 0, 0)),
+}
+TARIFLER = sorted(glob.glob(os.path.join(HERE, "tarifler", "*.json")))
+
+
+def kas_oranlari(ad):
+    """index.html'deki hareket kataloğundan (CAT) hareketin kas oranları: {'delt_s': 1.0, ...}."""
+    with open(os.path.join(ROOT, "index.html"), encoding="utf-8") as f:
+        metin = f.read()
+    m = re.search(r"\['" + re.escape(ad) + r"', '[^']*', '([a-z_]+:[^']*)'", metin)
+    if not m:
+        print(f"Uyarı: '{ad}' index.html kataloğunda yok, kontrol görselinde kas parlaması olmayacak")
+        return {}
+    return {k: float(v) for k, v in (p.split(":") for p in m.group(1).split())}
+
+
+def hareket_gorselleri(sc, kam, govde, km, cikis, kas_anahtarlari):
+    """Her tarif için poz özet resmi (jpg) ve döngü halinde oynayan görüntü (webp). Dönüş: sayfa için bilgiler."""
+    import numpy as np
+    from PIL import Image
+    isk = ISKELET
+    me = govde.data
+    klasor = os.path.join(cikis, "hareket")
+    os.makedirs(klasor, exist_ok=True)
+    gecici = os.path.join(URETIM, "hareket")
+    os.makedirs(gecici, exist_ok=True)
+    eski = (sc.render.resolution_x, sc.render.resolution_y, kam.data.ortho_scale)
+    kam.data.ortho_scale = 2.0
+    hedef = Vector((0, 0, 0.9))
+
+    def kamera(yon):
+        kam.location = hedef - yon * 5
+        kam.rotation_euler = (-yon).to_track_quat("Z", "Y").to_euler()
+
+    def cek(aci, yon, ad, oranlar, ornek):
+        isk.uygula(aci)
+        bpy.context.view_layer.update()
+        kamera(yon)
+        _render_gri(sc, os.path.join(gecici, ad + ".png"), ornek)
+        rgba = np.asarray(Image.open(os.path.join(gecici, ad + ".png")).convert("RGBA")).astype(np.float32) / 255
+        idx = _render_id(sc, me, km, os.path.join(gecici, ad + "_id.png"))
+        return Image.fromarray((np.clip(_parlat(rgba, idx, oranlar, kas_anahtarlari), 0, 1) * 255).astype(np.uint8))
+
+    sonuc = []
+    for yol in TARIFLER:
+        t = hareket.tarif_oku(yol)
+        oranlar = kas_oranlari(t["ad"])
+        kullan = {"ekipman_" + e for e in t.get("ekipman", [])}
+        for o in bpy.data.objects:
+            if o.name.startswith("ekipman_"):
+                o.hide_render = o.name not in kullan
+        kareler, n, durumlar = hareket.kareler(t)
+        ana = KAMERALAR[t.get("kamera", "on_capraz")]
+        orta = {k: (durumlar[0][k] + durumlar[1][k]) / 2 for k in durumlar[0]}
+
+        # 1) Poz özeti: üst sıra ana kameradan başlangıç / orta / tepe; alt sıra soldan başlangıç, önden ve soldan tepe
+        sc.render.resolution_x = sc.render.resolution_y = 720
+        sira = [(durumlar[0], ana), (orta, ana), (durumlar[1], ana),
+                (durumlar[0], KAMERALAR["yan"]), (durumlar[1], KAMERALAR["on"]), (durumlar[1], KAMERALAR["yan"])]
+        paneller = [cek(a, y, f"{t['id']}_{i}", oranlar, 48).resize((480, 480), Image.LANCZOS) for i, (a, y) in enumerate(sira)]
+        ozet = Image.new("RGB", (480 * 3, 480 * 2))
+        for i, p in enumerate(paneller):
+            ozet.paste(p, ((i % 3) * 480, (i // 3) * 480))
+        ozet.save(os.path.join(klasor, t["id"] + ".jpg"), quality=86)
+
+        # 2) Döngü: ana kameradan, saniyede 15 kare
+        sc.render.resolution_x = sc.render.resolution_y = 400
+        adim = 2
+        resimler = [cek(kareler[i], ana, f"{t['id']}_a{i:03d}", oranlar, 16) for i in range(0, n, adim)]
+        resimler[0].save(os.path.join(klasor, t["id"] + ".webp"), save_all=True, append_images=resimler[1:],
+                         duration=round(1000 * adim / hareket.FPS), loop=0, quality=70, method=4)
+        sonuc.append({"id": t["id"], "ad": t["ad"], "sure": n / hareket.FPS})
+        print(f"Hareket görseli: {t['id']} ({n} kare)")
+    sc.render.resolution_x, sc.render.resolution_y, kam.data.ortho_scale = eski
+    for o in bpy.data.objects:
+        if o.name.startswith("ekipman_"):
+            o.hide_render = True
+    hareket.dinlenme(isk)
+    shutil.rmtree(gecici, ignore_errors=True)
+    return sonuc
+
+
+def kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar, hareketler=()):
+    hk = "".join(
+        f'<section class="hareket"><h3>{html.escape(h["ad"])} <small>({h["sure"]:.1f} sn döngü)</small></h3>'
+        f'<img src="hareket/{h["id"]}.webp" alt="{html.escape(h["ad"])}: döngü halinde hareket" class="dongu">'
+        f'<img src="hareket/{h["id"]}.jpg" alt="{html.escape(h["ad"])}: başlangıç, orta ve tepe pozları" loading="lazy">'
+        f'</section>'
+        for h in hareketler
+    )
+    hareket_bolumu = f"""<h2>Hareketler</h2>
+  <p>Üstteki görüntü hareketi döngü halinde oynatır. Alttaki resimde üst sıra: başlangıç, orta, tepe (önden çapraz); alt sıra: başlangıç soldan, tepe önden, tepe soldan. Kırmızı tonu uygulamadaki kas oranını gösterir: ana kas güçlü, yardımcı kas soluk. Form yanlışsa hareketin adını ve neyin yanlış olduğunu yazın (örneğin "tepede kol daha yüksek", "dirsek daha bükük").</p>
+  {hk}""" if hareketler else ""
     kartlar = "".join(
         f'<figure><img src="kaslar/{k}.jpg" alt="{html.escape(kas_adlari[k])}: önden, arkadan, yandan" loading="lazy">'
         f'<figcaption><b>{i + 1}. {html.escape(kas_adlari[k])}</b></figcaption></figure>'
@@ -655,7 +840,7 @@ def kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fitlog 3D kontrol: kas bölgeleri</title>
+<title>Fitlog 3D kontrol: kas bölgeleri ve hareketler</title>
 <meta name="claude:search" content="Fitlog 3D figürünün kontrol sayfası. Kasları lifleri ve kirişleriyle çizilmiş gri anatomik figürün önden, arkadan ve yandan görünümleri; her kartta bir kas grubu kırmızıyla vurgulu. Écorché, kas haritası, anatomi kontrol listesi.">
 <style>
   :root {{ color-scheme: dark; --bg:#121212; --fg:#eee; --mut:#a8a8a8; --card:#1b1b1b; --line:#2c2c2c; }}
@@ -669,12 +854,17 @@ def kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar):
   .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }}
   figure {{ margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px; }}
   figcaption {{ padding: 6px 4px 0; font-size: .95rem; }}
+  h3 {{ font-size: 1rem; margin: 18px 0 8px; }}
+  h3 small {{ color: var(--mut); font-weight: normal; }}
+  .hareket img {{ margin-bottom: 10px; }}
+  .hareket img.dongu {{ max-width: 400px; width: 100%; }}
 </style>
 </head>
 <body>
 <main>
   <h1>3D figür kontrolü</h1>
   <p>Kaslar lifleri, kirişleri ve aralarındaki oluklarla çizildi. Uygulamada yalnızca çalışan kas renk değiştirir. Bir kasın yeri ya da görünümü yanlışsa kart numarasını ve neyin yanlış olduğunu yazın.</p>
+  {hareket_bolumu}
   <h2>Figür: gri</h2>
   <img src="figur-gri.jpg" alt="Gri anatomik figür önden, arkadan ve soldan">
   <h2>Figür: ten rengi</h2>
@@ -717,6 +907,16 @@ def main():
     govde, iskelet = figur_uret(BEDEN, EK_HEDEF)
     bas_degistir(govde)
     grup_yol, sayilar = dokulari_uret(govde, iskelet, args.doku, kas_anahtarlari)
+    global ISKELET
+    ISKELET = hareket.Iskelet(iskelet)
+    liste = []
+    for yol in TARIFLER:
+        t = hareket.tarif_oku(yol)
+        n = hareket.animasyon_kur(ISKELET, t)
+        liste.append({"id": t["id"], "ad": t["ad"], "sure": round(n / hareket.FPS, 3),
+                      "ekipman": ["ekipman_" + e for e in t.get("ekipman", [])], "kamera": t.get("kamera", "on_capraz")})
+        print(f"Animasyon: {t['id']} ({n} kare, {n / hareket.FPS:.2f} sn)")
+    ekipman = [o for o in bpy.data.objects if o.name.startswith("ekipman_")]
 
     print("Kas grubu başına doku pikseli:")
     for k in kas_anahtarlari:
@@ -727,7 +927,10 @@ def main():
     print(f"Köşe: {len(govde.data.vertices)}, yüz: {len(govde.data.polygons)}, kemik: {len(iskelet.data.bones)}")
 
     glb = os.path.join(ROOT, "models", "fitlog-body.glb")
-    glb_yaz(govde, iskelet, glb)
+    glb_yaz(govde, iskelet, glb, ekipman)
+    with open(os.path.join(ROOT, "models", "hareketler.json"), "w", encoding="utf-8") as f:
+        json.dump({"fps": hareket.FPS, "hareketler": liste}, f, ensure_ascii=False, indent=2)
+        f.write("\n")
     print(f"GLB: {glb} ({os.path.getsize(glb) / 1e6:.2f} MB), kas grubu haritası: {grup_yol}")
 
     if not args.no_render:
