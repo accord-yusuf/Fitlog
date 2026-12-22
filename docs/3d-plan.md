@@ -82,6 +82,7 @@ Bu dosya kararları ve sırayı tutar. Yeni bir oturum bu dosyayı okuyup kaldı
   Gerekenler: `npm i --no-save three@0.187.0 esbuild playwright`, ffmpeg. `web_aktar.py`, `paketle.mjs` ve `video.mjs` şimdilik yalnızca lateral raise'i bilir; yeni harekette genellenecek.
 - three.js yalnızca doğrusal deri bağlamayı bilir. Blender'daki omuz düzeltmeleri, beş kol açısında ölçülüp düzeltici biçim olarak GLB'ye yazılır.
 - Işıma maskesi köşe verisidir (`_MASKE`: iç, ham ana kas, hale, oluk); kenar çizgisi gölgelendiricide hesaplanır.
+- Form, 8 YouTube anlatımının kapak kareleriyle karşılaştırıldı (kopyalanmadı): tepede kol yere paralel, el omuzdan biraz alçak ve gövdenin önünde (kürek düzlemi), dirsek hafif bükük. YouTube video sayfaları bulut oturumunda robot doğrulamasına takılıyor; yalnızca `i.ytimg.com` kapak kareleri açılıyor. Asıl yol: kullanıcının ekran kaydı.
 - `build.py` içindeki Cycles videosu (`studyo.py`) duruyor ama yavaş; Actions `--video-yok` ile çalışır.
 - Aşama 1'in lifli dokusu `fitlog-body.glb` ve kas kartlarında aynen duruyor. Uygulamaya bağlama kararı değişmedi: kullanıcı söyleyene kadar yok.
 
