@@ -27,6 +27,11 @@ bacaklar modeldeki gibi hafif açık. Pozitif yönler:
     kok_x, kok_y, kok_z     leğeni kaydırır (santimetre): sola, arkaya, yukarı. kok_z eksi = dizler yumuşar
     legen_one, legen_yana, legen_dondur   leğeni öne / sola eğer, sola döndürür
     durus_genislik  her ayağı dışa alır (cm); ayak_ac: ayak uçlarını dışa çevirir
+    ayak_one        ayakları öne alır (cm)
+    Yatış: legen_one = -90 sırtüstü yatırır (baş arkaya, +Y yönüne gelir).
+  Çift elle bar (tarifte "bar": {"tutus": m, "aci": derece} varsa kollar bara ters kinematikle kilitlenir)
+    ust_kol         üst kolun dikeyden başa doğru açısı (0 = tavana dik); dirsek yine bükülmedir
+    bar_bilek       bileğin geriye yatması; bar_egik: barın sola/sağa eğimi; dirsek_acik: dirseğin dışa açılması (cm)
   Yüzey (yalnızca videolarda, studyo.py)
     kasilma         çalışan kasın kasılması 0..1: ışıma ve kabarma
     nefes           göğüs kafesinin genişlemesi 0..1
@@ -49,11 +54,11 @@ EKLEMLER = {
     "dirsek", "onkol_dondur", "bilek", "kavrama",
     "kalca", "kalca_yana", "diz", "ayak_bilegi",
     "bas_yana", "bas_dondur", "kok_x", "kok_y", "kok_z", "legen_one", "legen_yana", "legen_dondur",
-    "durus_genislik", "ayak_ac", "kasilma", "nefes",
+    "durus_genislik", "ayak_ac", "ayak_one", "kasilma", "nefes", "ust_kol", "bar_bilek", "bar_egik", "dirsek_acik",
 }
 TEK_TARAFLI = {"govde_one", "govde_yana", "govde_dondur", "bas_one", "bas_yana", "bas_dondur",
                "kok_x", "kok_y", "kok_z", "legen_one", "legen_yana", "legen_dondur", "durus_genislik", "ayak_ac",
-               "kasilma", "nefes"}
+               "ayak_one", "kasilma", "nefes", "ust_kol", "bar_bilek", "bar_egik", "dirsek_acik"}
 YAN_EK = ("_sol", "_sag")
 # Sapı saran el (kavrama = 1). Açılar, her boğumun etini sap yüzeyine (yarıçap 16 mm) oturtan çözümden gelir.
 KAVRAMA = {"index": (20, 74, 17), "middle": (26, 83, 23), "ring": (20, 53, 60), "pinky": (18, 55, 60)}
@@ -198,6 +203,12 @@ class Iskelet:
     """Dinlenme duruşundan (MakeHuman A duruşu) nötr duruşa geçişi ve anatomik açıları kemik dönmelerine çevirir."""
 
     ayak_sabit = False  # tarif belirler
+    bar = None
+
+    def ayarla(self, tarif):
+        """Tarifin duruş kipini seçer: ayaklar yere sabit mi, eller bir bara kilitli mi."""
+        self.ayak_sabit = tarif.get("ayak_sabit", False)
+        self.bar = tarif.get("bar")
 
     def __init__(self, iskelet):
         self.ob = iskelet
@@ -264,7 +275,74 @@ class Iskelet:
             G["foot" + e] = G["calf" + e] @ rot(-X, v("ayak_bilegi"))
             if self.ayak_sabit:
                 self._bacak_coz(G, a, e, s)
+        if self.bar:
+            self._kollar_bara(G, a)
         return G
+
+    def _konum(self, G, a, ad):
+        """Kemik başının pozdaki yeri (iskelet uzayı)."""
+        b = self.kemik[ad]
+        if ad == "pelvis" or b.parent is None:
+            return b.head_local + (self.kok(a) if ad == "pelvis" else Vector())
+        u = b.parent.name
+        return self._konum(G, a, u) + (G[u] @ self.N[u] if u in G else Quaternion()) @ (b.head_local - b.parent.head_local)
+
+    def avuc_ortasi(self, t):
+        """Bilekten sapın eldeki merkezine vektör, nötr duruşta."""
+        e = TARAF[t]
+        a = self.N["hand" + e] @ (self.bas("middle_01" + e) - self.bas("hand" + e))
+        return a.normalized() * (a.length * 0.93) + self.avuc(t) * 0.028 + Y * 0.006
+
+    def bar_yeri(self, G, a):
+        """Barın merkezi ve dönmesi. Bar ekseni yerel X, elin sırtı yerel Y, parmak kökü yönü yerel Z.
+        Üst kol ve dirsek açılarından, iki omzun ortasındaki yan düzlemde hesaplanır."""
+        S = (self._konum(G, a, "upperarm_l") + self._konum(G, a, "upperarm_r")) / 2
+        l1 = (self.bas("lowerarm_l") - self.bas("upperarm_l")).length
+        l2 = (self.bas("hand_l") - self.bas("lowerarm_l")).length
+        yon = lambda d: Vector((0, math.sin(math.radians(d)), math.cos(math.radians(d))))
+        ust = a.get("ust_kol", 0)
+        on = ust + a.get("dirsek_sol", 0)
+        el = on + a.get("bar_bilek", 0)
+        o = self.avuc_ortasi("sol")
+        C = S + yon(ust) * l1 + yon(on) * l2 + yon(el) * -o.z + yon(el + 90) * -abs(o.x)
+        R = rot(Y, -a.get("bar_egik", 0)) @ rot(X, -el)
+        return C, R, yon(ust)
+
+    def _kollar_bara(self, G, a):
+        """Her el barın bükümlü tutma yerine oturur; omuz ile bilek arası iki kemikli ters kinematikle çözülür."""
+        C, R, ust = self.bar_yeri(G, a)
+        al = math.radians(self.bar.get("aci", 0))
+        for t, e in TARAF.items():
+            s = 1 if t == "sol" else -1
+            basparmak = R @ Vector((-s * math.cos(al), math.sin(al), 0))
+            H = esle(ASAGI, ON, R @ Z, basparmak)
+            bilek = C + R @ Vector((s * self.bar["tutus"], 0, 0)) - H @ self.avuc_ortasi(t)
+            S = self._konum(G, a, "upperarm" + e)
+            l1 = (self.bas("lowerarm" + e) - self.bas("upperarm" + e)).length
+            l2 = (self.bas("hand" + e) - self.bas("lowerarm" + e)).length
+            yol = bilek - S
+            d = min(yol.length, (l1 + l2) * 0.9998)
+            y = yol.normalized()
+            kutup = S + ust * l1 + X * (s * a.get("dirsek_acik", 0) / 100) - S
+            kutup = (kutup - y * kutup.dot(y)).normalized()
+            c = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d)
+            u1 = y * c + kutup * math.sqrt(max(0.0, 1 - c * c))
+            f1 = (y * d - u1 * l1).normalized()
+            # Dirsek ekseni: üst kol ve ön kol düzlemi (kol neredeyse düzken kutuptan alınır)
+            on_yon = -kutup
+            G["upperarm" + e] = esle(ASAGI, ON, u1, on_yon)
+            on0 = G["upperarm" + e] @ rot(-X, math.degrees(u1.angle(f1)))
+            # El ile ön kol arasındaki burulmanın yarısını ön kola ver
+            q = on0.inverted() @ H
+            burulma = Quaternion((q.w, 0, 0, q.z))
+            if burulma.magnitude < 1e-6:
+                burulma = Quaternion()
+            burulma.normalize()
+            if burulma.w < 0:
+                burulma.negate()
+            G["lowerarm" + e] = on0 @ Quaternion().slerp(burulma, 0.5)
+            G["hand" + e] = H
+            self._parmaklar(G, t, e, a.get("kavrama_" + t, 1))
 
     def kok(self, a):
         """Leğenin yer değiştirmesi (metre, iskelet uzayı)."""
@@ -275,7 +353,7 @@ class Iskelet:
         P, K, D, B = (self.bas(k) for k in ("pelvis", "thigh" + e, "calf" + e, "foot" + e))
         ayak = rot(Z, s * a.get("ayak_ac", 0))
         kalca = P + self.kok(a) + G["pelvis"] @ (K - P)
-        hedef = B + X * (s * a.get("durus_genislik", 0) / 100)
+        hedef = B + X * (s * a.get("durus_genislik", 0) / 100) + ON * (a.get("ayak_one", 0) / 100)
         u, f = D - K, B - D
         l1, l2 = u.length, f.length
         yol = hedef - kalca
@@ -394,11 +472,116 @@ def dambil(ad):
     return ob
 
 
-EKIPMAN = {"dumbbell": dambil}
+def ez_bar(ad):
+    """W bükümlü EZ bar, iki yanında ikişer plaka. Eksen yerel X; tutma yerlerinin ortası (±0.15, 0)."""
+    import bmesh
+    bm = bmesh.new()
+    kose = [(0, 0.036), (0.062, 0.036), (0.098, 0.0208), (0.202, -0.0208), (0.236, -0.034), (0.292, 0.0), (0.345, 0.0)]
+    # Köşeler yuvarlatılır (Chaikin), sonra ayna
+    for _ in range(3):
+        yeni = [kose[0]]
+        for p, q in zip(kose, kose[1:]):
+            yeni += [tuple(p[i] * 0.75 + q[i] * 0.25 for i in (0, 1)), tuple(p[i] * 0.25 + q[i] * 0.75 for i in (0, 1))]
+        kose = yeni + [kose[-1]]
+    yol = [(-x, y) for x, y in reversed(kose[1:])] + kose
+
+    def halka(m, r, t, dilim):
+        """m merkezli, t yönüne dik daire (bar düzlemi XY)."""
+        n = Vector((-t.y, t.x, 0))
+        return [bm.verts.new(m + (n * math.cos(w) + Z * math.sin(w)) * r) for w in (2 * math.pi * i / dilim for i in range(dilim))]
+
+    def kabuk(halkalar, malzeme):
+        yuz = [bm.faces.new((a[i], a[(i + 1) % len(a)], b[(i + 1) % len(a)], b[i]))
+               for a, b in zip(halkalar, halkalar[1:]) for i in range(len(a))]
+        yuz += [bm.faces.new(halkalar[0]), bm.faces.new(halkalar[-1])]
+        for f in yuz:
+            f.material_index, f.smooth = malzeme, True
+        bmesh.ops.recalc_face_normals(bm, faces=yuz)
+
+    P = [Vector((x, y, 0)) for x, y in yol]
+    kabuk([halka(p, 0.0145, (P[min(i + 1, len(P) - 1)] - P[max(i - 1, 0)]).normalized(), 24) for i, p in enumerate(P)], 0)
+
+    def torna(profil, malzeme, dilim=64):
+        kabuk([halka(Vector((x, 0, 0)), r, X, dilim) for x, r in profil], malzeme)
+
+    for i in (1, -1):
+        torna([(i * x, r) for x, r in ((0.335, 0.0145), (0.336, 0.026), (0.338, 0.0275), (0.348, 0.0275), (0.350, 0.026))], 0, 40)
+        torna([(i * x, r) for x, r in ((0.349, 0.024), (0.555, 0.024), (0.558, 0.022))], 0, 40)
+        for x0, k, r in ((0.351, 0.030, 0.128), (0.383, 0.024, 0.098)):
+            p = [(0, 0.024), (0, r * 0.95), (k * 0.1, r * 0.988), (k * 0.28, r), (k * 0.72, r), (k * 0.9, r * 0.988), (k, r * 0.95),
+                 (k, r * 0.84), (k * 0.78, r * 0.81), (k * 0.76, r * 0.42), (k, r * 0.38), (k, 0.024)]
+            torna([(i * (x0 + x), q) for x, q in p], 1)
+        torna([(i * x, r) for x, r in ((0.409, 0.024), (0.409, 0.034), (0.411, 0.036), (0.427, 0.036), (0.429, 0.034), (0.429, 0.024))], 0, 40)
+    me = bpy.data.meshes.new(ad)
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(_malzeme("dambil_sap", (0.42, 0.42, 0.44, 1), metal=1.0, puruz=0.28))
+    me.materials.append(_malzeme("dambil_bas", (0.012, 0.012, 0.014, 1), metal=0.15, puruz=0.42))
+    ob = bpy.data.objects.new(ad, me)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
 
 
-def ekipman_ekle(isk, ad):
+SEHPA_UST = 0.44  # döşemenin üst yüzü (m)
+
+
+def sehpa(ad):
+    """Düz bench sehpası: döşeme +Y yönünde uzanır (sırtüstü yatanın başı o yanda). Yere sabit durur."""
+    import bmesh
+    bm = bmesh.new()
+
+    def kutu(merkez, boyut, malzeme, pah, parca=3):
+        g = bmesh.ops.create_cube(bm, size=1, matrix=Matrix.Translation(merkez) @ Matrix.Diagonal((*boyut, 1)))
+        kenar = list({k for v in g["verts"] for k in v.link_edges})
+        y = {f for v in g["verts"] for f in v.link_faces}
+        for f in y:
+            f.material_index = malzeme
+        r = bmesh.ops.bevel(bm, geom=kenar, offset=pah, segments=parca, profile=0.5, affect="EDGES")
+        for f in r["faces"]:
+            f.material_index, f.smooth = malzeme, True
+
+    kutu((0, 0.40, SEHPA_UST - 0.0325), (0.29, 1.16, 0.065), 0, 0.018, 5)
+    kutu((0, 0.40, SEHPA_UST - 0.072), (0.20, 1.06, 0.014), 1, 0.003)
+    kutu((0, 0.40, SEHPA_UST - 0.105), (0.055, 0.98, 0.055), 1, 0.006)
+    for y in (0.02, 0.80):
+        kutu((0, y, 0.19), (0.055, 0.055, 0.34), 1, 0.006)
+        kutu((0, y, 0.029), (0.44, 0.06, 0.05), 1, 0.008)
+        for x in (-0.205, 0.205):
+            kutu((x, y, 0.026), (0.05, 0.068, 0.052), 2, 0.010)
+    me = bpy.data.meshes.new(ad)
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.append(_malzeme("sehpa_doseme", (0.014, 0.014, 0.016, 1), metal=0.0, puruz=0.5))
+    me.materials.append(_malzeme("sehpa_metal", (0.11, 0.115, 0.13, 1), metal=0.6, puruz=0.42))
+    me.materials.append(_malzeme("sehpa_lastik", (0.01, 0.01, 0.01, 1), metal=0.0, puruz=0.8))
+    ob = bpy.data.objects.new(ad, me)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+
+EKIPMAN = {"dumbbell": dambil}  # ele bağlı, tarafı olan ekipman
+
+
+def ekipman_ekle(isk, ad, poz0=None):
     """Ekipmanı oluşturur ve ilgili ele bağlar. ad: 'dumbbell_sol' gibi. Nesne adı 'ekipman_<ad>'."""
+    if ad in ("sehpa", "ezbar"):
+        nesne_adi = "ekipman_" + ad
+        if nesne_adi in bpy.data.objects:
+            return bpy.data.objects[nesne_adi]
+        if ad == "sehpa":
+            return sehpa(nesne_adi)
+        # Bar sol ele bağlanır. İki el de bara kilitli çözüldüğü için sağ el de yerinde kalır.
+        if not poz0:
+            raise SystemExit("ezbar için tarifte 'bar' ve başlangıç pozu gerekir")
+        ob = ez_bar(nesne_adi)
+        G = isk.uygula(poz0)
+        C, R, _ = isk.bar_yeri(G, poz0)
+        ob.parent, ob.parent_type, ob.parent_bone = isk.ob, "BONE", "hand_l"
+        bpy.context.view_layer.update()
+        ob.matrix_world = Matrix.Translation(C) @ R.to_matrix().to_4x4()
+        bpy.context.view_layer.update()
+        dinlenme(isk)
+        return ob
     tur, t = ad.rsplit("_", 1)
     if tur not in EKIPMAN or t not in TARAF:
         raise SystemExit(f"bilinmeyen ekipman '{ad}' (bilinenler: {sorted(EKIPMAN)}, taraf: sol/sag)")
@@ -410,8 +593,7 @@ def ekipman_ekle(isk, ad):
     # Avuç ortası nötr duruşta: bilekten orta parmak köküne doğru, avuç tarafına biraz içeride.
     N = isk.N["hand" + e]
     bilek = isk.bas("hand" + e)
-    a = N @ (isk.bas("middle_01" + e) - bilek)
-    merkez_notr = a.normalized() * (a.length * 0.93) + isk.avuc(t) * 0.028 + Y * 0.006
+    merkez_notr = isk.avuc_ortasi(t)
     # Dinlenme duruşuna geri taşı: nötrdeki yerleşim N ile döndürülmüştür.
     Ni = N.inverted()
     yer = bilek + Ni @ merkez_notr
@@ -430,10 +612,10 @@ def ekipman_ekle(isk, ad):
 def animasyon_kur(isk, tarif):
     """Tarifi iskelet eylemi (Action) olarak kaydeder ve NLA'ya iter. Dönüş: kare sayısı."""
     ob = isk.ob
-    for ad in tarif.get("ekipman", []):
-        ekipman_ekle(isk, ad)
-    isk.ayak_sabit = tarif.get("ayak_sabit", False)
+    isk.ayarla(tarif)
     durumlar, n, _ = kareler(tarif)
+    for ad in tarif.get("ekipman", []):
+        ekipman_ekle(isk, ad, durumlar[0])
     ob.animation_data_create()
     eylem = bpy.data.actions.new(tarif["id"])
     ob.animation_data.action = eylem

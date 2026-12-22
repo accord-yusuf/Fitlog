@@ -21,6 +21,13 @@ export const ACILAR = {
   yan: new Vector3(1, 0.13, 0).normalize(),
   arka: new Vector3(0, 0.13, -1).normalize(),
 };
+const EKIPMAN = {
+  dambil_sap: { color: 0xb8b8bc, metalness: 1, roughness: 0.3, envMapIntensity: 1.1 },
+  dambil_bas: { color: 0x1c1c20, metalness: 0.1, roughness: 0.42 },
+  sehpa_doseme: { color: 0x1d1d21, metalness: 0, roughness: 0.5 },
+  sehpa_metal: { color: 0x60646e, metalness: 0.7, roughness: 0.4 },
+  sehpa_lastik: { color: 0x101012, metalness: 0, roughness: 0.85 },
+};
 const FON = new Color(0x1c1e24);
 
 /** Beden: mat manken derisi + çalışan kasın ışıması. Köşe maskesi: iç, ham ana kas, hale, oluk. */
@@ -35,7 +42,8 @@ function bedenMalzemesi(siddet) {
       .replace('#include <common>', '#include <common>\nvarying vec4 vMaske;\nuniform float siddet;')
       .replace('#include <color_fragment>', `
         vec3 deri = mix(vec3(0.50, 0.525, 0.56), vec3(0.16, 0.175, 0.21), vMaske.w * 0.75);
-        vec3 sicak = vec3(1.0, 0.13, 0.02);
+        float oluk = 1.0 - vMaske.w * vMaske.x * siddet * 0.6;
+        vec3 sicak = vec3(1.0, 0.13, 0.02) * oluk;
         diffuseColor.rgb = mix(deri, sicak, vMaske.x * (0.35 + 0.65 * siddet) * 0.92);`)
       .replace('#include <emissivemap_fragment>', `
         float kenar = exp(-pow((vMaske.y - 0.42) / 0.15, 2.0));
@@ -81,6 +89,22 @@ function temas() {
 }
 
 export async function kur(kutu, { glb, veri, video = false }) {
+  // Tarifteki sahne (Blender eksenleri: ön -Y, yukarı +Z) three.js eksenlerine çevrilir
+  const sahne = veri.sahne || {};
+  const cevir = ([x, y, z]) => new Vector3(x, z, -y);
+  const hedef = sahne.hedef ? cevir(sahne.hedef) : HEDEF.clone();
+  const kayma = new Vector3(-hedef.x, 0, -hedef.z); // figür, bakılan yer dönüş merkezine gelecek şekilde kayar
+  hedef.add(kayma);
+  const acilar = { ...ACILAR }, ozel = {};
+  for (const [k, v] of Object.entries(sahne.acilar || {})) {
+    // Açı ya yalnız yön ya da { yon, hedef, uzaklik }: yakın plan kendi hedefini taşır
+    acilar[k] = cevir(v.yon || v).normalize();
+    if (v.yon) ozel[k] = { hedef: v.hedef && cevir(v.hedef).add(kayma), uzaklik: v.uzaklik };
+  }
+  const uzaklik = sahne.uzaklik || 3.7;
+  const kabarma = sahne.kabarma || [0, 1]; // kas gerilmişken ve tam kasılıyken kabarma (1 = 2,5 mm)
+  const [matX, matZ] = sahne.mat || [1.9, 1.5];
+
   const renderer = new WebGLRenderer({ antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: video });
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = NoToneMapping;
@@ -102,7 +126,7 @@ export async function kur(kutu, { glb, veri, video = false }) {
   fon.position.y = -0.012;
   fon.receiveShadow = true;
   scene.add(fon);
-  const mat = new Mesh(new RoundedBoxGeometry(1.9, 0.012, 1.5, 3, 0.005), new MeshStandardMaterial({ color: 0x24262c, roughness: 0.72, envMapIntensity: 0.7 }));
+  const mat = new Mesh(new RoundedBoxGeometry(matX, 0.012, matZ, 3, 0.005), new MeshStandardMaterial({ color: 0x24262c, roughness: 0.72, envMapIntensity: 0.7 }));
   mat.position.y = -0.006;
   mat.receiveShadow = true;
   scene.add(mat);
@@ -120,7 +144,7 @@ export async function kur(kutu, { glb, veri, video = false }) {
   ]) {
     const l = new SpotLight(renk, guc, 0, aci, 0.9, 2);
     l.position.set(x, y, z);
-    l.target.position.set(0, 0.95, 0);
+    l.target.position.set(0, hedef.y, 0);
     if (golge) {
       l.castShadow = true;
       l.shadow.mapSize.set(golgeBoy, golgeBoy);
@@ -134,6 +158,7 @@ export async function kur(kutu, { glb, veri, video = false }) {
   }
 
   const g = await new GLTFLoader().parseAsync(glb, '');
+  g.scene.position.copy(kayma);
   scene.add(g.scene);
   const siddet = { value: 0 };
   const morflar = [];
@@ -151,9 +176,8 @@ export async function kur(kutu, { glb, veri, video = false }) {
     } else if (o.name.startsWith('sort')) {
       o.material = new MeshStandardMaterial({ color: 0x1a1a1e, roughness: 0.78, envMapIntensity: 0.8 });
     } else if (o.material) {
-      const sap = o.material.name.includes('sap');
-      o.material = new MeshStandardMaterial(sap ? { color: 0xb8b8bc, metalness: 1, roughness: 0.3, envMapIntensity: 1.1 }
-        : { color: 0x1c1c20, metalness: 0.1, roughness: 0.42 });
+      const ad = Object.keys(EKIPMAN).find(k => o.material.name.includes(k));
+      o.material = new MeshStandardMaterial(EKIPMAN[ad] || EKIPMAN.dambil_bas);
     }
     if (o.morphTargetDictionary) morflar.push(o);
   });
@@ -171,7 +195,7 @@ export async function kur(kutu, { glb, veri, video = false }) {
     for (const o of morflar) for (const [ad, k] of Object.entries(o.morphTargetDictionary)) {
       const e = o.morphTargetInfluences;
       if (ad === 'nefes') e[k] = ara(veri.nefes, x);
-      else if (ad === 'kasilma') e[k] = kas;
+      else if (ad === 'kasilma') e[k] = kabarma[0] + (kabarma[1] - kabarma[0]) * kas;
       else if (ad.startsWith('duz_')) { const q = +ad.slice(4); e[k] = veri.duzeltme[i][q] * (1 - f) + veri.duzeltme[j][q] * f; }
     }
   }
@@ -192,8 +216,7 @@ export async function kur(kutu, { glb, veri, video = false }) {
   kontrol.enableDamping = !video;
   kontrol.minDistance = 1.2; kontrol.maxDistance = 4.6;
   kontrol.maxPolarAngle = Math.PI * 0.53;
-  let uzaklik = 3.7;
-  function aciSec(ad) { kontrol.target.copy(HEDEF); cam.position.copy(HEDEF).addScaledVector(ACILAR[ad], uzaklik); kontrol.update(); }
+  function aciSec(ad) { const o = ozel[ad] || {}, h = o.hedef || hedef; kontrol.target.copy(h); cam.position.copy(h).addScaledVector(acilar[ad], o.uzaklik || uzaklik); kontrol.update(); }
 
   const composer = new EffectComposer(renderer, new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 4 }));
   composer.addPass(new RenderPass(scene, cam));

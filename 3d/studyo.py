@@ -59,6 +59,8 @@ def _y(x, a, b):
 
 
 class Studyo:
+    hedef = (0, 0, 0.92)  # kameranın baktığı yer
+
     def __init__(self, govde, iskelet, yukseklik, grup, kas_anahtarlari, renk_yolu, inceltme=2):
         """yukseklik, grup: N x N haritalar (boş pikselleri doldurulmuş)."""
         self.iskelet = iskelet
@@ -108,19 +110,26 @@ class Studyo:
         co, nr = _al(me, "co"), _al(me, "normal")
         # Boyunda kabarma azaltılır: ince boyun kasları orada kırışık gibi görünür
         guc = 1.9 * (1 - 0.75 * _y(co[:, 2], 1.40, 1.46))
+        # Dirsek çevresinde de: bükülünce oluklar kırışığa döner
+        kemik = self.iskelet.data.bones
+        uz = np.min([np.linalg.norm(co - np.array(kemik["lowerarm" + e].head_local), axis=1) for e in ("_l", "_r")], axis=0)
+        self.dirsek = 1 - _y(uz, 0.09, 0.21)
+        guc = guc * (1 - 0.7 * self.dirsek)
+        h1 = h1 + (_yumusat(L, h1, 24, self.olcek) - h1) * self.dirsek
         co = co + nr * ((h1 - h2) * guc)[:, None]
         me.vertices.foreach_set("co", co.ravel())
-        _nitelik(me, "oluk", np.clip((h2 - h1) / 0.0012, 0, 1))
+        _nitelik(me, "oluk", np.clip((h2 - h1) / 0.0012, 0, 1) * (1 - 0.8 * self.dirsek))
         self.grup_kose = grup[iy, ix]
         me.update()
         for p in me.polygons:
             p.use_smooth = True
 
         self._armatur(ob)
-        # Kalkmış kolda omuz ve koltuk altı derisini yumuşatır (dinlenmedeki ayrıntı korunur)
+        # Kalkmış kolda omuz ve koltuk altı, bükülen kolda dirsek derisini yumuşatır (dinlenmedeki ayrıntı korunur)
         w = _agirlik(ob, "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r")
         vg = ob.vertex_groups.new(name="omuz_yumusak")
         w = _yumusat(L, np.minimum(w * 1.6, 1) * (np.abs(_al(me, "co")[:, 0]) > 0.05), 25, self.olcek)
+        w = np.maximum(w, self.dirsek)
         for i in np.nonzero(w > 0.01)[0]:
             vg.add([int(i)], float(w[i]), "REPLACE")
         m = ob.modifiers.new("omuz", "CORRECTIVE_SMOOTH")
@@ -355,7 +364,7 @@ class Studyo:
                 continue
             m = _yumusat(L, (self.grup_kose == self.kaslar.index(k) + 1).astype(float), 22, self.olcek)
             govde = _y(m, 0.42, 0.72)
-            ana = o >= 0.75 * en
+            ana = o >= 0.65 * en
             ic = np.maximum(ic, govde * (1.0 if ana else 0.55 * o / en + 0.12))
             sis += _yumusat(L, m, 25, self.olcek) * o
             if ana:
@@ -365,7 +374,10 @@ class Studyo:
         # Uçları beyazlatan kenar, kasın bitişinde en parlak
         for ad, v in (("kas_ic", ic), ("kas_kenar", kenar), ("kas_hale", hale), ("kas_ham", ham)):
             _nitelik(me, ad, np.clip(v, 0, 1))
-        self._sekil("kasilma", self.co + self.nr * (np.clip(sis, 0, 1) * 0.0025)[:, None])
+        # Yön ve miktar yumuşatılır: güçlü kabarmada oluklar birbirine geçmesin
+        sis = np.clip(sis, 0, 1) * (1 - 0.6 * self.dirsek)
+        sekil = self.nr * (sis * 0.0025)[:, None]
+        self._sekil("kasilma", self.co + np.column_stack([_yumusat(L, sekil[:, i], 40, self.olcek) for i in range(3)]))
         me.update()
 
     # ----------------------------------------------------------------- sahne
@@ -441,9 +453,10 @@ class Studyo:
         self.kamera = bpy.data.objects.new("studyo_kamera", kv)
         kol.objects.link(self.kamera)
 
-    def yonelt(self, yon, uzaklik=3.7, hedef=(0, 0, 0.92)):
+    def yonelt(self, yon, uzaklik=3.7, hedef=None):
         """yon: kameradan figüre. Işık düzeni kamerayla birlikte döner, her açı aynı kalitede aydınlanır."""
         yon = Vector(yon).normalized()
+        hedef = hedef or self.hedef
         self.kamera.location = Vector(hedef) - yon * uzaklik
         self.kamera.rotation_euler = (-yon).to_track_quat("Z", "Y").to_euler()
         self.isiklar.rotation_euler = (0, 0, math.atan2(-yon.x, yon.y))

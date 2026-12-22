@@ -763,7 +763,7 @@ def video_kareleri(st, t, aci, klasor, parca=(0, 1)):
     """Bir açının karelerini çizer. Var olan kareler atlanır: yarıda kalan üretim kaldığı yerden sürer.
     parca (i, k): karelerin k'da biri, böylece iş birden çok sürece bölünebilir."""
     os.makedirs(klasor, exist_ok=True)
-    ISKELET.ayak_sabit = t.get("ayak_sabit", False)
+    ISKELET.ayarla(t)
     kareler, n, _ = hareket.kareler(t, VIDEO_FPS)
     st.ac(VIDEO_BOYUT, VIDEO_BOYUT, VIDEO_ORNEK)
     st.yonelt(next(y for a, _, y in VIDEO_ACILAR if a == aci))
@@ -819,7 +819,7 @@ def hareket_gorselleri(govde, cikis, kas_anahtarlari):
         studyo_hazirla(st, t)
         ana = KAMERALAR[t.get("kamera", "on_capraz")]
         _, n, durumlar = hareket.kareler(t)
-        ISKELET.ayak_sabit = t.get("ayak_sabit", False)
+        ISKELET.ayarla(t)
         ara = os.path.join(URETIM, "video", t["id"])
 
         # 1) Poz özeti: üst sıra ana kameradan başlangıç / orta / tepe; alt sıra soldan başlangıç, önden ve soldan tepe
@@ -877,7 +877,8 @@ def studyo_kur(govde, kas_anahtarlari, inceltme=2):
 
 def studyo_hazirla(st, t):
     """Tarifin çalışan kaslarını ve ekipmanını seçer."""
-    st.kas_ayarla(kas_oranlari(t["ad"]))
+    st.kas_ayarla(t.get("kaslar") or kas_oranlari(t["ad"]))
+    st.hedef = tuple(t.get("sahne", {}).get("hedef", (0, 0, 0.92)))
     kullan = {"ekipman_" + e for e in t.get("ekipman", [])}
     for o in bpy.data.objects:
         if o.name.startswith("ekipman_"):

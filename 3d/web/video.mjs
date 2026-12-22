@@ -1,15 +1,15 @@
 // three.js sahnesinden video çeker: ekransız Chromium her kareyi tek tek çizer, ffmpeg birleştirir.
-// node 3d/web/video.mjs <sayfa.html> <çıktı klasörü> [--boy 1080] [--aci capraz,on,yan,arka] [--isci 4] [--kare 0,50,90 (yalnızca resim)]
+// node 3d/web/video.mjs <hareket id> <sayfa.html> <çıktı klasörü> [--boy 1080] [--aci capraz,on,yan,arka] [--isci 4] [--kare 0,50,90 (yalnızca resim)]
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const [sayfa, cikis, ...a] = process.argv.slice(2);
+const [id, sayfa, cikis, ...a] = process.argv.slice(2);
 const sec = (ad, v) => { const i = a.indexOf('--' + ad); return i < 0 ? v : a[i + 1]; };
 const boy = +sec('boy', 1080), acilar = sec('aci', 'capraz,on,yan,arka').split(','), isci = +sec('isci', 4), tek = sec('kare', '');
-const id = 'dumbbell-lateral-raise', FPS = 60, TEKRAR = 3;
+const FPS = 60, TEKRAR = 3;
 mkdirSync(cikis, { recursive: true });
 const tarayici = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const ara = mkdtempSync(path.join(tmpdir(), 'kare-'));

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Stüdyo figürünü three.js için dışa aktarır (tarayıcıda canlı oynar, videolar da oradan çekilir).
 
-  models/studyo.glb            beden, şort, dambıllar, iskelet ve hareket (yalnızca deforme eden veri)
+  models/studyo-<id>.glb       beden, şort, ekipman, iskelet ve hareket (yalnızca deforme eden veri)
   models/studyo-<id>.json      kare kare nefes, kasılma ve düzeltme ağırlıkları
 
 Önce build.py çalışmış olmalı (models/fitlog-body.glb değil, bellekteki figür yeniden kurulur).
-Kullanım: python 3d/web_aktar.py --mpfb /yol/mpfb2/src/mpfb
+Kullanım: python 3d/web_aktar.py --mpfb /yol/mpfb2/src/mpfb --hareket ez-bar-skull-crusher
 
 three.js yalnızca doğrusal deri bağlamayı (LBS) bilir; Blender'daki hacim koruma ve omuz yumuşatması yoktur.
 Aradaki fark, hareketin birkaç anında ölçülüp düzeltici biçim (morph) olarak yazılır: o anlarda sonuç birebir aynıdır.
@@ -52,24 +52,24 @@ def _lbs(ob, isk):
     return out
 
 
-def aktar(mpfb):
+def aktar(mpfb, kimlik):
+    t = hareket.tarif_oku(os.path.join(build.HERE, "tarifler", kimlik + ".json"))
     ka, _ = build.kas_listesi()
     build.mpfb_kur(os.path.abspath(mpfb))
     govde, iskelet = build.figur_uret(build.BEDEN, build.EK_HEDEF)
     build.bas_degistir(govde)
     build.dokulari_uret(govde, iskelet, 2048, ka)
     isk = build.ISKELET = hareket.Iskelet(iskelet)
-    t = hareket.tarif_oku(build.TARIFLER[0])
+    isk.ayarla(t)
+    kareler, n, _ = hareket.kareler(t, FPS)
     for e in t["ekipman"]:
-        hareket.ekipman_ekle(isk, e)
+        hareket.ekipman_ekle(isk, e, kareler[0])
     st = build.studyo_kur(govde, ka, inceltme=1)
     build.studyo_hazirla(st, t)
-    isk.ayak_sabit = t.get("ayak_sabit", False)
-    kareler, n, _ = hareket.kareler(t, FPS)
     kb = st.beden.data.shape_keys.key_blocks
 
-    # Düzeltme biçimleri: kolun izlediği açıya göre dizili anlar
-    aci = np.array([k["omuz_kaldir_sol"] for k in kareler])
+    # Düzeltme biçimleri: hareketi süren eklemin açısına göre dizili anlar
+    aci = np.array([k[t.get("surucu", "omuz_kaldir_sol")] for k in kareler])
     tepe = int(aci.argmax())
     hedefler = np.linspace(aci[:tepe + 1].min(), aci.max(), DUZELTME)
     bas = int(aci[:tepe + 1].argmin())
@@ -151,14 +151,14 @@ def aktar(mpfb):
     for o in [st.beden, st.sort, iskelet] + [bpy.data.objects["ekipman_" + e] for e in t["ekipman"]]:
         o.hide_render = False
         o.select_set(True)
-    yol = os.path.join(build.ROOT, "models", "studyo.glb")
+    yol = os.path.join(build.ROOT, "models", f"studyo-{t['id']}.glb")
     bpy.ops.export_scene.gltf(
         filepath=yol, export_format="GLB", use_selection=True, export_skins=True, export_animations=True,
         export_animation_mode="ACTIVE_ACTIONS", export_force_sampling=True, export_frame_range=True,
         export_morph=True, export_morph_normal=False, export_morph_animation=False, export_attributes=True,
         export_texcoords=False, export_influence_nb=4, export_yup=True)
     with open(os.path.join(build.ROOT, "models", f"studyo-{t['id']}.json"), "w", encoding="utf-8") as f:
-        json.dump({"ad": t["ad"], "fps": FPS, "kare": n, "nefes": [round(k["nefes"], 4) for k in kareler],
+        json.dump({"ad": t["ad"], "fps": FPS, "kare": n, "sahne": t.get("sahne", {}), "nefes": [round(k["nefes"], 4) for k in kareler],
                    "kasilma": [round(k["kasilma"], 4) for k in kareler], "duzeltme": agirlik}, f, separators=(",", ":"))
     print("AKTARILDI", round(os.path.getsize(yol) / 1e6, 2), "MB", n, "kare")
 
@@ -166,4 +166,6 @@ def aktar(mpfb):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--mpfb", required=True)
-    aktar(ap.parse_args().mpfb)
+    ap.add_argument("--hareket", required=True, help="tarif dosyasının adı (uzantısız)")
+    a = ap.parse_args()
+    aktar(a.mpfb, a.hareket)

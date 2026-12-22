@@ -76,13 +76,14 @@ Bu dosya kararları ve sırayı tutar. Yeni bir oturum bu dosyayı okuyup kaldı
 - Kullanıcı bir Instagram ekran kaydını **yalnızca görünüm ve hareket referansı** olarak verdi: pürüzsüz mat manken, siyah şort, koyu stüdyo, yuvarlak plakalı dambıl, turuncu-kırmızı ışıyan kas. Videonun kendisi, markası ya da kareleri kullanılmadı.
 - **Hareket artık eklem eklem eğrilerle yazılır** (`egriler`). Eski biçimde bütün eklemler aynı anda başlayıp duruyordu, bu yüzden katıydı. Şimdi dirsek önde gider, bilek geriden izler, kürek kemiği geç katılır, leğen ve dizler ağırlığı karşılar, göğüs nefes alır, sağ kol 35 ms geriden gelir. İniş çıkıştan yavaştır. Ayaklar ters kinematikle yerde sabittir.
 - **Videolar three.js'ten çekilir** (kullanıcı kararı: Blender Cycles ile dört video saatler sürüyordu). Blender yalnızca figürü ve hareketi üretir.
-  1. `python 3d/web_aktar.py --mpfb <yol>`: `models/studyo.glb` ve `models/studyo-<id>.json` (yaklaşık 45 sn)
-  2. `node 3d/web/paketle.mjs <sayfa.html>`: tek dosyalık canlı sayfa (döndürme, dört açı, hız)
-  3. `node 3d/web/video.mjs <sayfa.html> 3d-kontrol/hareket`: dört MP4, 1080 piksel, 60 kare/sn, üç tekrar
-  Gerekenler: `npm i --no-save three@0.187.0 esbuild playwright`, ffmpeg. `web_aktar.py`, `paketle.mjs` ve `video.mjs` şimdilik yalnızca lateral raise'i bilir; yeni harekette genellenecek.
+  1. `python 3d/web_aktar.py --mpfb <yol> --hareket <id>`: `models/studyo-<id>.glb` ve `models/studyo-<id>.json` (yaklaşık 45 sn)
+  2. `node 3d/web/paketle.mjs <id> <sayfa.html>`: tek dosyalık canlı sayfa (döndürme, dört açı, hız)
+  3. `node 3d/web/video.mjs <id> <sayfa.html> 3d-kontrol/hareket [--aci yan,triceps]`: açı başına bir MP4, 1080 piksel, 60 kare/sn, üç tekrar
+  Gerekenler: `npm i --no-save three@0.187.0 esbuild playwright`, ffmpeg.
 - three.js yalnızca doğrusal deri bağlamayı bilir. Blender'daki omuz düzeltmeleri, beş kol açısında ölçülüp düzeltici biçim olarak GLB'ye yazılır.
 - Işıma maskesi köşe verisidir (`_MASKE`: iç, ham ana kas, hale, oluk); kenar çizgisi gölgelendiricide hesaplanır.
 - Form, 8 YouTube anlatımının kapak kareleriyle karşılaştırıldı (kopyalanmadı): tepede kol yere paralel, el omuzdan biraz alçak ve gövdenin önünde (kürek düzlemi), dirsek hafif bükük. YouTube video sayfaları bulut oturumunda robot doğrulamasına takılıyor; yalnızca `i.ytimg.com` kapak kareleri açılıyor. Asıl yol: kullanıcının ekran kaydı.
+- İkinci deneme (2026-12-22, kullanıcı istedi): EZ Bar Skull Crusher, düz sehpada. Dört değil iki sabit açı: `yan` ve `triceps` (kullanıcının ekran görüntüsündeki yer: ayak tarafı, sol çapraz, yukarıdan). Form: üst kol dikeyden başa doğru 7-15°, yalnızca dirsek çalışır, bar başın arkasına iner; tekrar 4 sn (iniş 2, kalkış 1,3). Tarif alanları: `bar` (iki el bara ters kinematikle kilitlenir), `sahne` (hedef, uzaklık, açılar, `kabarma`), `surucu`, `kaslar` (egzersiz uygulama listesinde yoksa). Kas gerilirken incelip söner, kasılırken kabarıp parlar.
 - `build.py` içindeki Cycles videosu (`studyo.py`) duruyor ama yavaş; Actions `--video-yok` ile çalışır.
 - Aşama 1'in lifli dokusu `fitlog-body.glb` ve kas kartlarında aynen duruyor. Uygulamaya bağlama kararı değişmedi: kullanıcı söyleyene kadar yok.
 
