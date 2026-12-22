@@ -41,7 +41,7 @@ jobs:
           git fetch -q --depth 1 origin "$MPFB_COMMIT" && git checkout -q FETCH_HEAD
 
       - name: Üret
-        run: python 3d/build.py --mpfb mpfb2/src/mpfb
+        run: python 3d/build.py --mpfb mpfb2/src/mpfb --video-yok  # videolar uzun sürer; ayrıca üretilir
 
       - uses: actions/upload-artifact@v4
         with:

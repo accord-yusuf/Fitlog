@@ -23,6 +23,13 @@ bacaklar modeldeki gibi hafif açık. Pozitif yönler:
     kalca_yana      uyluğu yana açar
     diz             dizi büker
     ayak_bilegi     ayak ucunu yukarı kaldırır (eksi: aşağı)
+  Leğen ve duruş ("ayak_sabit": true olan tariflerde bacaklar ters kinematikle çözülür, ayaklar yerden kaymaz)
+    kok_x, kok_y, kok_z     leğeni kaydırır (santimetre): sola, arkaya, yukarı. kok_z eksi = dizler yumuşar
+    legen_one, legen_yana, legen_dondur   leğeni öne / sola eğer, sola döndürür
+    durus_genislik  her ayağı dışa alır (cm); ayak_ac: ayak uçlarını dışa çevirir
+  Yüzey (yalnızca videolarda, studyo.py)
+    kasilma         çalışan kasın kasılması 0..1: ışıma ve kabarma
+    nefes           göğüs kafesinin genişlemesi 0..1
 
 Eksenler (iskelet uzayı, Blender): ön = -Y, sol = +X, yukarı = +Z.
 """
@@ -41,9 +48,17 @@ EKLEMLER = {
     "kurek_kaldir", "kurek_one", "omuz_kaldir", "omuz_duzlem", "omuz_dondur",
     "dirsek", "onkol_dondur", "bilek", "kavrama",
     "kalca", "kalca_yana", "diz", "ayak_bilegi",
+    "bas_yana", "bas_dondur", "kok_x", "kok_y", "kok_z", "legen_one", "legen_yana", "legen_dondur",
+    "durus_genislik", "ayak_ac", "kasilma", "nefes",
 }
-TEK_TARAFLI = {"govde_one", "govde_yana", "govde_dondur", "bas_one"}
+TEK_TARAFLI = {"govde_one", "govde_yana", "govde_dondur", "bas_one", "bas_yana", "bas_dondur",
+               "kok_x", "kok_y", "kok_z", "legen_one", "legen_yana", "legen_dondur", "durus_genislik", "ayak_ac",
+               "kasilma", "nefes"}
 YAN_EK = ("_sol", "_sag")
+# Sapı saran el (kavrama = 1). Açılar, her boğumun etini sap yüzeyine (yarıçap 16 mm) oturtan çözümden gelir.
+KAVRAMA = {"index": (20, 74, 17), "middle": (26, 83, 23), "ring": (20, 53, 60), "pinky": (18, 55, 60)}
+BASPARMAK_KOK = (5.87, 5.96, -12.29)  # dönme vektörü, derece (sol el)
+BASPARMAK_EKSEN = (0.40, -0.73, -0.55)
 
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 ASAGI, ON = Vector((0, 0, -1)), Vector((0, -1, 0))
@@ -71,10 +86,15 @@ def tarif_oku(yol):
     with open(yol, encoding="utf-8") as f:
         t = json.load(f)
     t["id"] = os.path.splitext(os.path.basename(yol))[0]
-    for anahtar in ("ad", "baslangic", "pozlar"):
-        if anahtar not in t:
+    t.setdefault("pozlar", [])
+    for anahtar in ("ad", "baslangic") + (("sure", "tepe") if "egriler" in t else ("pozlar",)):
+        if not t.get(anahtar):
             raise SystemExit(f"{yol}: '{anahtar}' eksik")
-    for poz in [t["baslangic"]] + t["pozlar"]:
+    for k, e in t.get("egriler", {}).items():
+        z = [n[0] for n in e]
+        if len(e) < 2 or z != sorted(set(z)) or z[0] < 0 or z[-1] >= t["sure"]:
+            raise SystemExit(f"{yol}: '{k}' eğrisinin zamanları artan ve 0 ile {t['sure']} arasında olmalı")
+    for poz in [t["baslangic"], t.get("egriler", {})] + t["pozlar"]:
         for k in poz:
             if k == "sure":
                 continue
@@ -103,10 +123,46 @@ def _acik(poz):
     return out
 
 
+def _egri_kareleri(tarif, fps):
+    """İnsan gibi hareket: her eklemin kendi zaman eğrisi vardır, eklemler aynı anda başlayıp durmaz.
+
+    Eğri noktaları ([saniye, değer]) döngüsel ve taşmasız (PCHIP) birleştirilir, sonra döngüsel Gauss
+    süzgecinden geçer ("yumusaklik", saniye). Böylece hız ve ivme hiçbir yerde sıçramaz.
+    "sag_gecikme" ve "sag_olcek": sağ kol sol kolu birebir kopyalamaz (küçük, doğal asimetri)."""
+    import numpy as np
+    from scipy.interpolate import PchipInterpolator
+    from scipy.ndimage import gaussian_filter1d
+    T, H = tarif["sure"], 480
+    m = round(T * H)
+    zaman = np.arange(m) / H
+    n = max(2, round(T * fps))
+    egriler = _acik(tarif["egriler"])
+    sabit = _acik(tarif["baslangic"])
+    gecikme, olcek = tarif.get("sag_gecikme", 0.0), tarif.get("sag_olcek", 1.0)
+    dizi = {}
+    for k, e in egriler.items():
+        x = np.array([a[0] for a in e], float)
+        y = np.array([a[1] for a in e], float)
+        f = PchipInterpolator(np.concatenate([x + i * T for i in (-2, -1, 0, 1, 2)]), np.tile(y, 5))
+        kay = gecikme if k.endswith("_sag") else 0.0
+        v = gaussian_filter1d(f(zaman - kay), tarif.get("yumusaklik", 0.06) * H, mode="wrap")
+        if k.endswith("_sag"):
+            v = v[0] + (v - v[0]) * olcek
+        dizi[k] = v
+
+    def an(t):
+        a = dict(sabit)
+        a.update({k: float(np.interp(t % T, zaman, v, period=T)) for k, v in dizi.items()})
+        return a
+    return [an(i * T / n) for i in range(n)], n, [an(0.0), an(tarif["tepe"])]
+
+
 def kareler(tarif, fps=FPS):
     """Tarifi kare kare açı sözlüklerine çevirir. Pozlar arası yumuşak geçiş (başta ve sonda hız sıfır).
     Hareket döngüyle oynatılır, bu yüzden son poz başlangıçla aynı olmalıdır.
     Dönüş: (kareler, kare sayısı, pozların tam açı sözlükleri)."""
+    if "egriler" in tarif:
+        return _egri_kareleri(tarif, fps)
     durumlar = [_acik(tarif["baslangic"])]
     for poz in tarif["pozlar"]:
         d = dict(durumlar[-1])
@@ -140,6 +196,8 @@ def kareler(tarif, fps=FPS):
 
 class Iskelet:
     """Dinlenme duruşundan (MakeHuman A duruşu) nötr duruşa geçişi ve anatomik açıları kemik dönmelerine çevirir."""
+
+    ayak_sabit = False  # tarif belirler
 
     def __init__(self, iskelet):
         self.ob = iskelet
@@ -177,11 +235,12 @@ class Iskelet:
         G = {}
         sg = lambda t: 1 if t == "sol" else -1  # sol tarafta eksi Y ekseni yana açar
         omur = rot(X, a.get("govde_one", 0) / 3) @ rot(Y, -a.get("govde_yana", 0) / 3) @ rot(Z, a.get("govde_dondur", 0) / 3)
-        G["pelvis"] = Quaternion()
-        G["spine_01"] = omur
+        legen = rot(X, a.get("legen_one", 0)) @ rot(Y, -a.get("legen_yana", 0)) @ rot(Z, a.get("legen_dondur", 0))
+        G["pelvis"] = legen
+        G["spine_01"] = legen @ omur
         G["spine_02"] = G["spine_01"] @ omur
         G["spine_03"] = G["spine_02"] @ omur
-        boyun = rot(X, a.get("bas_one", 0) / 2)
+        boyun = rot(X, a.get("bas_one", 0) / 2) @ rot(Y, -a.get("bas_yana", 0) / 2) @ rot(Z, a.get("bas_dondur", 0) / 2)
         G["neck_01"] = G["spine_03"] @ boyun
         G["head"] = G["neck_01"] @ boyun
         for t, e in TARAF.items():
@@ -203,25 +262,51 @@ class Iskelet:
             G["thigh" + e] = G["pelvis"] @ rot(-X, v("kalca")) @ rot(Y, -s * v("kalca_yana"))
             G["calf" + e] = G["thigh" + e] @ rot(X, v("diz"))
             G["foot" + e] = G["calf" + e] @ rot(-X, v("ayak_bilegi"))
+            if self.ayak_sabit:
+                self._bacak_coz(G, a, e, s)
         return G
+
+    def kok(self, a):
+        """Leğenin yer değiştirmesi (metre, iskelet uzayı)."""
+        return Vector((a.get("kok_x", 0), a.get("kok_y", 0), a.get("kok_z", 0))) / 100
+
+    def _bacak_coz(self, G, a, e, s):
+        """İki kemikli ters kinematik: ayak yerde sabit, leğen nereye giderse diz ona göre bükülür."""
+        P, K, D, B = (self.bas(k) for k in ("pelvis", "thigh" + e, "calf" + e, "foot" + e))
+        ayak = rot(Z, s * a.get("ayak_ac", 0))
+        kalca = P + self.kok(a) + G["pelvis"] @ (K - P)
+        hedef = B + X * (s * a.get("durus_genislik", 0) / 100)
+        u, f = D - K, B - D
+        l1, l2 = u.length, f.length
+        yol = hedef - kalca
+        d = min(yol.length, (l1 + l2) * 0.9995)
+        y = yol.normalized()
+        on = ayak @ ON  # diz, ayak ucunun baktığı yöne bükülür
+        on = (on - y * on.dot(y)).normalized()
+        c = (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d)
+        u1 = y * c + on * math.sqrt(max(0.0, 1 - c * c))
+        f1 = y * d - u1 * l1
+        G["thigh" + e] = esle(u, ON, u1, on)
+        G["calf" + e] = esle(f, ON, f1, on)
+        G["foot" + e] = ayak
 
     def _parmaklar(self, G, t, e, kavrama):
         """kavrama 0..1: 0 = açık el (modeldeki gibi), 1 = sapı tam saran yumruk."""
         n = self.avuc(t)
-        acilar = {1: 72, 2: 85, 3: 55}
         for p in PARMAK:
             onceki = G["hand" + e]
             for k in (1, 2, 3):
                 ad = f"{p}_0{k}{e}"
                 d = self.N[ad] @ (self.kemik[ad].tail_local - self.kemik[ad].head_local)
-                G[ad] = onceki @ rot(d.cross(n), acilar[k] * kavrama)
+                G[ad] = onceki @ rot(d.cross(n), KAVRAMA[p][k - 1] * kavrama)
                 onceki = G[ad]
+        # Başparmak: kökte serbest dönme, sonra iki boğum; sağ el sol elin aynasıdır.
+        s = 1 if t == "sol" else -1
+        ayna = lambda v: Vector((v[0], s * v[1], s * v[2]))
+        kok, eksen = ayna(BASPARMAK_KOK), ayna(BASPARMAK_EKSEN)
         onceki = G["hand" + e]
-        for k, (aci, ice) in {1: (60, 15), 2: (50, 0), 3: (50, 0)}.items():
-            ad = f"thumb_0{k}{e}"
-            d = self.N[ad] @ (self.kemik[ad].tail_local - self.kemik[ad].head_local)
-            G[ad] = onceki @ rot(d.cross(n), aci * kavrama) @ rot(n, (ice if t == "sol" else -ice) * kavrama)
-            onceki = G[ad]
+        for k, donus in enumerate((rot(kok, kok.length * kavrama), rot(eksen, 17.5 * kavrama), rot(eksen, 26.0 * kavrama)), 1):
+            G[f"thumb_0{k}{e}"] = onceki = onceki @ donus
 
     def uygula(self, a):
         """Açıları iskeletin poz dönmelerine yazar (rotation_quaternion)."""
@@ -234,7 +319,7 @@ class Iskelet:
             pb = self.ob.pose.bones[b.name]
             pb.rotation_mode = "QUATERNION"
             pb.rotation_quaternion = Rc.inverted() @ ust.inverted() @ D[b.name] @ Rc
-            pb.location = (0, 0, 0)
+            pb.location = Rc.inverted() @ self.kok(a) if b.name == "pelvis" else (0, 0, 0)
             pb.scale = (1, 1, 1)
         return G
 
@@ -255,26 +340,55 @@ def _malzeme(ad, renk, metal=0.6, puruz=0.45):
 
 
 def dambil(ad):
-    """Altıgen başlı dambıl (yaklaşık 10 kg). Sap ekseni yerel Y, merkez orijin. Ölçüler metre."""
+    """Yuvarlak plakalı, vidalı salon dambılı. Sap ekseni yerel Y, merkez orijin. Ölçüler metre.
+    Her parça, (eksen boyu, yarıçap) profilinin sap çevresinde döndürülmesiyle kurulur."""
     import bmesh
     bm = bmesh.new()
-    sap_r, sap_y = 0.0165, 0.135
-    bas_r, bas_k = 0.062, 0.052
-    yatir = Matrix.Rotation(math.radians(90), 4, "X")
-    r = bmesh.ops.create_cone(bm, segments=16, radius1=sap_r, radius2=sap_r, depth=sap_y + bas_k, cap_ends=True, matrix=yatir)
-    for f in {f for v in r["verts"] for f in v.link_faces}:
-        f.material_index = 0
-        f.smooth = len(f.verts) == 4
-    for isaret in (1, -1):
-        m = Matrix.Translation((0, isaret * (sap_y / 2 + bas_k / 2), 0)) @ yatir
-        r = bmesh.ops.create_cone(bm, segments=6, radius1=bas_r, radius2=bas_r, depth=bas_k, cap_ends=True, matrix=m)
-        for f in {f for v in r["verts"] for f in v.link_faces}:
-            f.material_index = 1
+
+    def torna(profil, malzeme, dilim=56, dalga=None):
+        halka = []
+        for y, r in profil:
+            sira = []
+            for i in range(dilim):
+                t = 2 * math.pi * i / dilim
+                q = r * (1 + dalga(t)) if dalga else r
+                sira.append(bm.verts.new((q * math.cos(t), y, q * math.sin(t))))
+            halka.append(sira)
+        yuz = []
+        for a, b in zip(halka, halka[1:]):
+            for i in range(dilim):
+                k = (i + 1) % dilim
+                yuz.append(bm.faces.new((a[i], a[k], b[k], b[i])))
+        yuz.append(bm.faces.new(halka[0]))
+        yuz.append(bm.faces.new(halka[-1]))
+        for f in yuz:
+            f.material_index = malzeme
+            f.smooth = True
+        bmesh.ops.recalc_face_normals(bm, faces=yuz)
+
+    torna([(-0.062, 0.0135), (-0.045, 0.0145), (-0.02, 0.0158), (0, 0.0162), (0.02, 0.0158), (0.045, 0.0145), (0.062, 0.0135)], 0, 32)
+
+    def plaka(y0, k, r, isaret):
+        """Dış yüzü çukur, kenarı yuvarlatılmış plaka."""
+        p = [(0, 0.014), (0, r * 0.93), (k * 0.12, r * 0.985), (k * 0.3, r), (k * 0.7, r), (k * 0.88, r * 0.985),
+             (k, r * 0.93), (k, r * 0.80), (k * 0.80, r * 0.76), (k * 0.78, r * 0.44), (k, r * 0.40), (k, 0.014)]
+        torna([(isaret * (y0 + y), q) for y, q in p], 1)
+
+    for i in (1, -1):
+        torna([(i * 0.060, 0.012), (i * 0.060, 0.021), (i * 0.063, 0.023), (i * 0.068, 0.023), (i * 0.070, 0.021)], 0, 40)
+        plaka(0.070, 0.019, 0.074, i)
+        plaka(0.0905, 0.016, 0.068, i)
+        plaka(0.108, 0.013, 0.058, i)
+        # Yıldız somun ve vidalı uç
+        torna([(i * 0.121, 0.012), (i * 0.121, 0.020), (i * 0.123, 0.0215), (i * 0.131, 0.0215), (i * 0.133, 0.020), (i * 0.133, 0.012)],
+              0, 72, lambda t: 0.13 * max(-1, min(1, 1.6 * math.cos(6 * t))))
+        vida = [(i * (0.132 + 0.0011 * j), 0.0118 if j % 2 else 0.0102) for j in range(22)]
+        torna(vida + [(i * 0.157, 0.009)], 0, 28)
     me = bpy.data.meshes.new(ad)
     bm.to_mesh(me)
     bm.free()
-    me.materials.append(_malzeme("dambil_sap", (0.32, 0.32, 0.33, 1), metal=0.9, puruz=0.35))
-    me.materials.append(_malzeme("dambil_bas", (0.035, 0.035, 0.038, 1), metal=0.2, puruz=0.6))
+    me.materials.append(_malzeme("dambil_sap", (0.42, 0.42, 0.44, 1), metal=1.0, puruz=0.28))
+    me.materials.append(_malzeme("dambil_bas", (0.012, 0.012, 0.014, 1), metal=0.15, puruz=0.42))
     ob = bpy.data.objects.new(ad, me)
     bpy.context.scene.collection.objects.link(ob)
     return ob
@@ -297,7 +411,7 @@ def ekipman_ekle(isk, ad):
     N = isk.N["hand" + e]
     bilek = isk.bas("hand" + e)
     a = N @ (isk.bas("middle_01" + e) - bilek)
-    merkez_notr = a.normalized() * (a.length * 0.93) + isk.avuc(t) * 0.028
+    merkez_notr = a.normalized() * (a.length * 0.93) + isk.avuc(t) * 0.028 + Y * 0.006
     # Dinlenme duruşuna geri taşı: nötrdeki yerleşim N ile döndürülmüştür.
     Ni = N.inverted()
     yer = bilek + Ni @ merkez_notr
@@ -318,6 +432,7 @@ def animasyon_kur(isk, tarif):
     ob = isk.ob
     for ad in tarif.get("ekipman", []):
         ekipman_ekle(isk, ad)
+    isk.ayak_sabit = tarif.get("ayak_sabit", False)
     durumlar, n, _ = kareler(tarif)
     ob.animation_data_create()
     eylem = bpy.data.actions.new(tarif["id"])

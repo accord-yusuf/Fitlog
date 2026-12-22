@@ -71,6 +71,20 @@ Bu dosya kararları ve sırayı tutar. Yeni bir oturum bu dosyayı okuyup kaldı
 - Service worker 3D dosyalarını ilk kullanımda önbelleğe alır (stale-while-revalidate). Bir kez açıldıktan sonra internetsiz çalışır.
 - iPhone'da akıcılık henüz ölçülmedi. Masaüstü Chromium'da yazılım WebGL'iyle bile sorunsuz.
 
+## Revizyon 4 (2026-12-22): stüdyo görünümü ve insan gibi hareket
+
+- Kullanıcı bir Instagram ekran kaydını **yalnızca görünüm ve hareket referansı** olarak verdi: pürüzsüz mat manken, siyah şort, koyu stüdyo, yuvarlak plakalı dambıl, turuncu-kırmızı ışıyan kas. Videonun kendisi, markası ya da kareleri kullanılmadı.
+- **Hareket artık eklem eklem eğrilerle yazılır** (`egriler`). Eski biçimde bütün eklemler aynı anda başlayıp duruyordu, bu yüzden katıydı. Şimdi dirsek önde gider, bilek geriden izler, kürek kemiği geç katılır, leğen ve dizler ağırlığı karşılar, göğüs nefes alır, sağ kol 35 ms geriden gelir. İniş çıkıştan yavaştır. Ayaklar ters kinematikle yerde sabittir.
+- **Videolar three.js'ten çekilir** (kullanıcı kararı: Blender Cycles ile dört video saatler sürüyordu). Blender yalnızca figürü ve hareketi üretir.
+  1. `python 3d/web_aktar.py --mpfb <yol>`: `models/studyo.glb` ve `models/studyo-<id>.json` (yaklaşık 45 sn)
+  2. `node 3d/web/paketle.mjs <sayfa.html>`: tek dosyalık canlı sayfa (döndürme, dört açı, hız)
+  3. `node 3d/web/video.mjs <sayfa.html> 3d-kontrol/hareket`: dört MP4, 1080 piksel, 60 kare/sn, üç tekrar
+  Gerekenler: `npm i --no-save three@0.187.0 esbuild playwright`, ffmpeg. `web_aktar.py`, `paketle.mjs` ve `video.mjs` şimdilik yalnızca lateral raise'i bilir; yeni harekette genellenecek.
+- three.js yalnızca doğrusal deri bağlamayı bilir. Blender'daki omuz düzeltmeleri, beş kol açısında ölçülüp düzeltici biçim olarak GLB'ye yazılır.
+- Işıma maskesi köşe verisidir (`_MASKE`: iç, ham ana kas, hale, oluk); kenar çizgisi gölgelendiricide hesaplanır.
+- `build.py` içindeki Cycles videosu (`studyo.py`) duruyor ama yavaş; Actions `--video-yok` ile çalışır.
+- Aşama 1'in lifli dokusu `fitlog-body.glb` ve kas kartlarında aynen duruyor. Uygulamaya bağlama kararı değişmedi: kullanıcı söyleyene kadar yok.
+
 ## Dosya düzeni
 
 ```
@@ -120,6 +134,7 @@ Dosya: `3d/tarifler/<id>.json`. `id` dosya adıdır ve animasyonun GLB'deki adı
 - Eklemler: `govde_one`, `govde_yana`, `govde_dondur`, `bas_one`, `kurek_kaldir`, `kurek_one`, `omuz_kaldir` (0 aşağı, 90 yere paralel), `omuz_duzlem` (0 tam yandan, 90 tam önden), `omuz_dondur` (içe +), `dirsek`, `onkol_dondur` (avuç aşağı/arkaya +), `bilek`, `kavrama` (0 açık el, 1 yumruk), `kalca`, `kalca_yana`, `diz`, `ayak_bilegi`. Yönlerin tam tanımı `3d/hareket.py` başında.
 - Kamera: `on_capraz`, `arka_capraz`, `on`, `yan`. Kontrol görselinin ve uygulamadaki ilk görünümün yönü.
 - Ekipman: `<tür>_<taraf>`. Şimdilik `dumbbell`. GLB'de `ekipman_dumbbell_sol` adıyla el kemiğine bağlı düğüm olarak durur; uygulama hareketin listesindeki ekipmanı gösterir, gerisini gizler (`models/hareketler.json`).
+- Eğrili biçim (Revizyon 4, yeni hareketlerde bu kullanılmalı): `pozlar` yerine `sure`, `tepe` (saniye) ve `egriler`: `{ "omuz_kaldir": [[0.0, 15], [1.5, 88], ...] }`. Ek alanlar: `ayak_sabit`, `yumusaklik`, `sag_gecikme`, `sag_olcek`. Yeni eklemler: `kok_x/y/z` (cm), `legen_*`, `bas_yana`, `bas_dondur`, `durus_genislik`, `ayak_ac`, `nefes`, `kasilma`.
 - Henüz yok: oturma, yatma, gövdeyi öne yatırma gibi kök (leğen) hareketleri ve kablo, bar, sehpa, makine. Aşama 5'teki makineli ve oturarak yapılan hareketler için eklenecek.
 
 ## Aşamalar

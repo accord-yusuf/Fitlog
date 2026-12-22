@@ -13,12 +13,12 @@ manken figürü üretir, kasları lifleri ve kirişleriyle dokuya çizer (anatom
   3d-kontrol/kaslar/<kas>.jpg     her kas grubu tek başına, uygulamadaki gibi vurgulu
   3d-kontrol/hareket/<id>.jpg     her hareketin başlangıç / orta / tepe pozları
   3d-kontrol/hareket/<id>.webp    hareketin döngü halinde oynayan görüntüsü
-  3d-kontrol/hareket/<id>-<açı>.mp4  videolar, 60 kare/sn, sabit kamera, üç tekrar: capraz (45°), on, yan, arka (ffmpeg gerekir)
+  3d-kontrol/hareket/<id>-<açı>.mp4  videolar (stüdyo görünümü, studyo.py), 1080 piksel, 60 kare/sn, sabit kamera, üç tekrar: capraz (45°), on, yan, arka (ffmpeg gerekir)
 
 Hareketler 3d/tarifler/*.json dosyalarından gelir (biçim: hareket.py).
 
 Kullanım:
-  python 3d/build.py --mpfb /yol/mpfb2/src/mpfb [--doku 2048] [--no-render]
+  python 3d/build.py --mpfb /yol/mpfb2/src/mpfb [--doku 2048] [--no-render] [--video-yok]
 
 Gerekenler: pip install bpy pillow scipy  (bpy'nin Python sürümüyle aynı Python)
 """
@@ -436,6 +436,8 @@ def dokulari_uret(govde, iskelet, N, kas_anahtarlari):
     grup_yol = os.path.join(ROOT, "models", "fitlog-kas-grup.png")
     os.makedirs(os.path.dirname(grup_yol), exist_ok=True)
     Image.fromarray((grup * 10).astype(np.uint8), mode="L").save(grup_yol, optimize=True)
+    np.savez(os.path.join(URETIM, "haritalar.npz"), grup=grup.astype(np.uint8),
+             yukseklik=doku.doldur(pk.resim(sonuc["yukseklik"]), pk.dolu).astype(np.float32))  # stüdyo için
     sayilar = {k: int((sonuc["grup"] == i + 1).sum()) for i, k in enumerate(kas_anahtarlari)}
     me = govde.data
     me.materials.clear()
@@ -729,7 +731,7 @@ def kontrol_gorselleri(govde, grup_yol, kas_adlari, kas_anahtarlari, sayilar, ci
         res = res.resize((res.width // 2, res.height // 2), Image.LANCZOS)
         res.save(os.path.join(cikis, "kaslar", k + ".jpg"), quality=84)
     shutil.rmtree(gecici, ignore_errors=True)
-    hareketler = hareket_gorselleri(sc, kam, govde, km, cikis, kas_anahtarlari) if TARIFLER else []
+    hareketler = hareket_gorselleri(govde, cikis, kas_anahtarlari) if TARIFLER else []
     kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar, hareketler)
 
 
@@ -746,41 +748,52 @@ TARIFLER = sorted(glob.glob(os.path.join(HERE, "tarifler", "*.json")))
 VIDEO = True  # --video-yok ile kapanır
 VIDEO_FPS = 60
 VIDEO_TEKRAR = 3
-VIDEO_BOYUT = 720
-VIDEO_ORNEK = 24
-# Sabit kameralar: ad, sayfadaki adı, kameradan figüre yön. Kamera perspektif (50 mm), göğüs hizasının biraz üstünde.
+VIDEO_BOYUT = 1080
+VIDEO_ORNEK = 6
+# Sabit kameralar: ad, sayfadaki adı, kameradan figüre yön. Görünüm (beden, şort, ışık, ışıma): studyo.py
 VIDEO_ACILAR = [
     ("capraz", "45° çapraz", Vector((1, 1, -0.13)).normalized()),
     ("on", "karşıdan", Vector((0, 1, -0.13)).normalized()),
     ("yan", "yandan", Vector((-1, 0, -0.13)).normalized()),
     ("arka", "arkadan", Vector((0, -1, -0.13)).normalized()),
 ]
-VIDEO_UZAKLIK = 3.0
 
 
-def video_yaz(yol, n, cek, gecici):
-    """Tek tekrarı kare kare çizer, ffmpeg ile VIDEO_TEKRAR kez döngüye sokup H.264 MP4 yazar.
-    Kamera sabit olduğu için tekrarlar birebir aynıdır; her kare bir kez çizilir."""
+def video_kareleri(st, t, aci, klasor, parca=(0, 1)):
+    """Bir açının karelerini çizer. Var olan kareler atlanır: yarıda kalan üretim kaldığı yerden sürer.
+    parca (i, k): karelerin k'da biri, böylece iş birden çok sürece bölünebilir."""
+    os.makedirs(klasor, exist_ok=True)
+    ISKELET.ayak_sabit = t.get("ayak_sabit", False)
+    kareler, n, _ = hareket.kareler(t, VIDEO_FPS)
+    st.ac(VIDEO_BOYUT, VIDEO_BOYUT, VIDEO_ORNEK)
+    st.yonelt(next(y for a, _, y in VIDEO_ACILAR if a == aci))
+    for i in range(parca[0], n, parca[1]):
+        yol = os.path.join(klasor, f"{i:04d}.png")
+        if os.path.exists(yol):
+            continue
+        st.poz(ISKELET, kareler[i])
+        gecici = os.path.join(klasor, f"yarim_{i:04d}.png")
+        st.cek(gecici)
+        os.replace(gecici, yol)
+        if i % 30 == 0:
+            print(f"  {t['id']}-{aci} {i}/{n}", flush=True)
+    return n
+
+
+def video_birlestir(klasor, yol, n):
+    """Tek tekrarın karelerini VIDEO_TEKRAR kez döngüye sokup H.264 MP4 yazar (kamera sabit, tekrarlar aynı)."""
     import subprocess
     ff = shutil.which("ffmpeg")
     if not ff:
-        print("Uyarı: ffmpeg yok, video üretilmedi")
-        return False
-    klasor = os.path.join(gecici, "video")
-    shutil.rmtree(klasor, ignore_errors=True)
-    os.makedirs(klasor)
-    for i in range(n):
-        cek(i).convert("RGB").save(os.path.join(klasor, f"{i:04d}.png"))
-        if i % 60 == 0:
-            print(f"  {os.path.basename(yol)} {i}/{n}")
-    r = subprocess.run(
+        raise SystemExit("ffmpeg yok, video üretilemez (--video-yok ile kapatılabilir)")
+    eksik = [i for i in range(n) if not os.path.exists(os.path.join(klasor, f"{i:04d}.png"))]
+    if eksik:
+        raise SystemExit(f"{yol}: {len(eksik)} kare eksik")
+    subprocess.run(
         [ff, "-y", "-loglevel", "error", "-stream_loop", str(VIDEO_TEKRAR - 1), "-framerate", str(VIDEO_FPS),
-         "-i", os.path.join(klasor, "%04d.png"), "-c:v", "libx264", "-preset", "slow", "-crf", "20",
-         "-pix_fmt", "yuv420p", "-r", str(VIDEO_FPS), "-movflags", "+faststart", yol])
-    shutil.rmtree(klasor, ignore_errors=True)
-    if r.returncode != 0:
-        raise SystemExit("ffmpeg video yazamadı")
-    return True
+         "-i", os.path.join(klasor, "%04d.png"), "-c:v", "libx264", "-preset", "slow", "-crf", "17",
+         "-pix_fmt", "yuv420p", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+         "-vf", "scale=out_color_matrix=bt709", "-r", str(VIDEO_FPS), "-movflags", "+faststart", yol], check=True)
 
 
 def kas_oranlari(ad):
@@ -794,82 +807,81 @@ def kas_oranlari(ad):
     return {k: float(v) for k, v in (p.split(":") for p in m.group(1).split())}
 
 
-def hareket_gorselleri(sc, kam, govde, km, cikis, kas_anahtarlari):
-    """Her tarif için poz özet resmi (jpg) ve döngü halinde oynayan görüntü (webp). Dönüş: sayfa için bilgiler."""
-    import numpy as np
+def hareket_gorselleri(govde, cikis, kas_anahtarlari):
+    """Her tarif için, stüdyo görünümünde: poz özeti (jpg), videolar (mp4) ve döngü (webp). Dönüş: sayfa bilgileri."""
     from PIL import Image
-    isk = ISKELET
-    me = govde.data
     klasor = os.path.join(cikis, "hareket")
     os.makedirs(klasor, exist_ok=True)
-    gecici = os.path.join(URETIM, "hareket")
-    os.makedirs(gecici, exist_ok=True)
-    eski = (sc.render.resolution_x, sc.render.resolution_y, kam.data.ortho_scale)
-    kam.data.ortho_scale = 2.0
-    hedef = Vector((0, 0, 0.9))
-
-    def kamera(yon, uzaklik=5):
-        kam.location = hedef - yon * uzaklik
-        kam.rotation_euler = (-yon).to_track_quat("Z", "Y").to_euler()
-
-    def cek(aci, yon, ad, oranlar, ornek, uzaklik=5):
-        isk.uygula(aci)
-        bpy.context.view_layer.update()
-        kamera(yon, uzaklik)
-        _render_gri(sc, os.path.join(gecici, ad + ".png"), ornek)
-        rgba = np.asarray(Image.open(os.path.join(gecici, ad + ".png")).convert("RGBA")).astype(np.float32) / 255
-        idx = _render_id(sc, me, km, os.path.join(gecici, ad + "_id.png"))
-        return Image.fromarray((np.clip(_parlat(rgba, idx, oranlar, kas_anahtarlari), 0, 1) * 255).astype(np.uint8))
-
+    st = studyo_kur(govde, kas_anahtarlari)
     sonuc = []
     for yol in TARIFLER:
         t = hareket.tarif_oku(yol)
-        oranlar = kas_oranlari(t["ad"])
-        kullan = {"ekipman_" + e for e in t.get("ekipman", [])}
-        for o in bpy.data.objects:
-            if o.name.startswith("ekipman_"):
-                o.hide_render = o.name not in kullan
-        kareler, n, durumlar = hareket.kareler(t)
+        studyo_hazirla(st, t)
         ana = KAMERALAR[t.get("kamera", "on_capraz")]
-        orta = {k: (durumlar[0][k] + durumlar[1][k]) / 2 for k in durumlar[0]}
+        _, n, durumlar = hareket.kareler(t)
+        ISKELET.ayak_sabit = t.get("ayak_sabit", False)
+        ara = os.path.join(URETIM, "video", t["id"])
 
         # 1) Poz özeti: üst sıra ana kameradan başlangıç / orta / tepe; alt sıra soldan başlangıç, önden ve soldan tepe
-        sc.render.resolution_x = sc.render.resolution_y = 720
+        if "tepe" in t:
+            orta = hareket.kareler(t, 60)[0][round(t["tepe"] * 30)]
+        else:
+            orta = {k: (durumlar[0][k] + durumlar[1][k]) / 2 for k in durumlar[0]}
         sira = [(durumlar[0], ana), (orta, ana), (durumlar[1], ana),
                 (durumlar[0], KAMERALAR["yan"]), (durumlar[1], KAMERALAR["on"]), (durumlar[1], KAMERALAR["yan"])]
-        paneller = [cek(a, y, f"{t['id']}_{i}", oranlar, 48).resize((480, 480), Image.LANCZOS) for i, (a, y) in enumerate(sira)]
         ozet = Image.new("RGB", (480 * 3, 480 * 2))
-        for i, p in enumerate(paneller):
-            ozet.paste(p, ((i % 3) * 480, (i // 3) * 480))
-        ozet.save(os.path.join(klasor, t["id"] + ".jpg"), quality=86)
+        st.ac(480, 480, 24)
+        tek = os.path.join(URETIM, "poz.png")
+        for i, (a, y) in enumerate(sira):
+            st.yonelt(y)
+            st.poz(ISKELET, a)
+            st.cek(tek)
+            ozet.paste(Image.open(tek).convert("RGB"), ((i % 3) * 480, (i // 3) * 480))
+        ozet.save(os.path.join(klasor, t["id"] + ".jpg"), quality=88)
 
-        # 2) Döngü: ana kameradan, saniyede 15 kare
-        sc.render.resolution_x = sc.render.resolution_y = 400
-        adim = 2
-        resimler = [cek(kareler[i], ana, f"{t['id']}_a{i:03d}", oranlar, 16) for i in range(0, n, adim)]
-        resimler[0].save(os.path.join(klasor, t["id"] + ".webp"), save_all=True, append_images=resimler[1:],
-                         duration=round(1000 * adim / hareket.FPS), loop=0, quality=70, method=4)
-        # 3) Videolar (MP4, 60 kare/sn): her açıdan sabit kamerayla üç tekrar
+        # 2) Videolar: her açıdan sabit kamera
         videolar = []
         if VIDEO:
-            vk, vn, _ = hareket.kareler(t, VIDEO_FPS)
-            sc.render.resolution_x = sc.render.resolution_y = VIDEO_BOYUT
-            kam.data.type = "PERSP"
-            kam.data.lens = 50
-            for ad, baslik, yon in VIDEO_ACILAR:
-                vyol = os.path.join(klasor, f"{t['id']}-{ad}.mp4")
-                if video_yaz(vyol, vn, lambda i, yon=yon: cek(vk[i], yon, "v", oranlar, VIDEO_ORNEK, VIDEO_UZAKLIK), gecici):
-                    videolar.append((ad, baslik))
-            kam.data.type = "ORTHO"
+            for ad, baslik, _ in VIDEO_ACILAR:
+                kl = os.path.join(ara, ad)
+                vn = video_kareleri(st, t, ad, kl)
+                video_birlestir(kl, os.path.join(klasor, f"{t['id']}-{ad}.mp4"), vn)
+                videolar.append((ad, baslik))
+        else:  # önceki üretimin videoları duruyorsa sayfada kalır
+            videolar = [(a, b) for a, b, _ in VIDEO_ACILAR if os.path.exists(os.path.join(klasor, f"{t['id']}-{a}.mp4"))]
+
+        # 3) Döngü: çapraz videonun karelerinden, saniyede 20 kare
+        kl = os.path.join(ara, "capraz")
+        if VIDEO:
+            resim = [Image.open(os.path.join(kl, f"{i:04d}.png")).convert("RGB").resize((480, 480), Image.LANCZOS)
+                     for i in range(0, vn, 3)]
+            resim[0].save(os.path.join(klasor, t["id"] + ".webp"), save_all=True, append_images=resim[1:],
+                          duration=50, loop=0, quality=72, method=4)
         sonuc.append({"id": t["id"], "ad": t["ad"], "sure": n / hareket.FPS, "videolar": videolar})
         print(f"Hareket görseli: {t['id']} ({n} kare, {len(videolar)} video)")
-    sc.render.resolution_x, sc.render.resolution_y, kam.data.ortho_scale = eski
+    hareket.dinlenme(ISKELET)
+    return sonuc
+
+
+def studyo_kur(govde, kas_anahtarlari, inceltme=2):
+    """Stüdyo sahnesini kurar; asıl figürü ve kontrol ışıklarını render'dan gizler."""
+    import numpy as np
+    import studyo
+    d = np.load(os.path.join(URETIM, "haritalar.npz"))
+    for o in bpy.data.objects:
+        if o is govde or o.type == "LIGHT":
+            o.hide_render = True
+    hareket.dinlenme(ISKELET)
+    return studyo.Studyo(govde, ISKELET.ob, d["yukseklik"], d["grup"], kas_anahtarlari, os.path.join(URETIM, "renk.png"), inceltme)
+
+
+def studyo_hazirla(st, t):
+    """Tarifin çalışan kaslarını ve ekipmanını seçer."""
+    st.kas_ayarla(kas_oranlari(t["ad"]))
+    kullan = {"ekipman_" + e for e in t.get("ekipman", [])}
     for o in bpy.data.objects:
         if o.name.startswith("ekipman_"):
-            o.hide_render = True
-    hareket.dinlenme(isk)
-    shutil.rmtree(gecici, ignore_errors=True)
-    return sonuc
+            o.hide_render = o.name not in kullan
 
 
 def kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar, hareketler=()):
@@ -882,7 +894,7 @@ def kontrol_sayfasi(cikis, kas_adlari, kas_anahtarlari, sayilar, hareketler=()):
         for h in hareketler
     )
     hareket_bolumu = f"""<h2>Hareketler</h2>
-  <p>Üstteki görüntü hareketi döngü halinde oynatır. Alttaki resimde üst sıra: başlangıç, orta, tepe (önden çapraz); alt sıra: başlangıç soldan, tepe önden, tepe soldan. Kırmızı tonu uygulamadaki kas oranını gösterir: ana kas güçlü, yardımcı kas soluk. Form yanlışsa hareketin adını ve neyin yanlış olduğunu yazın (örneğin "tepede kol daha yüksek", "dirsek daha bükük").</p>
+  <p>Üstteki görüntü hareketi döngü halinde oynatır. Alttaki resimde üst sıra: başlangıç, orta, tepe (önden çapraz); alt sıra: başlangıç soldan, tepe önden, tepe soldan. Ana kas turuncu-kırmızı parlar, yardımcı kaslar oranlarına göre daha soluktur; parlaklık kasılmayla artıp azalır. Form yanlışsa hareketin adını ve neyin yanlış olduğunu yazın (örneğin "tepede kol daha yüksek", "dirsek daha bükük").</p>
   {hk}""" if hareketler else ""
     kartlar = "".join(
         f'<figure><img src="kaslar/{k}.jpg" alt="{html.escape(kas_adlari[k])}: önden, arkadan, yandan" loading="lazy">'

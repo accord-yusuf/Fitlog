@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lateral raise stüdyosu</title>
+<meta name="claude:search" content="Dumbbell lateral raise (yana açış) hareketini canlı oynatan 3D stüdyo. Gri, yüzsüz manken koyu stüdyoda hareketi yapar, çalışan omuz kası turuncu-kırmızı parlar. Sürükleyerek döndürülür; açı, hız ve oynatma düğmeleri vardır.">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; min-width: 0; }
+  html, body { height: 100%; margin: 0; }
+  body { background: #1c1e24; color: #f1f2f5; font: 16px/1.4 system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+  #kutu { flex: 1; position: relative; }
+  canvas { display: block; touch-action: none; outline: none; position: absolute; inset: 0; }
+  h1 { position: absolute; z-index: 1; margin: 0; left: 16px; top: 14px; font-size: 20px; font-weight: 600; pointer-events: none; }
+  #durum { position: absolute; inset: auto 16px 50%; text-align: center; color: #b9bdc9; }
+  nav { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 8px 14px; justify-content: center; background: #15161b; }
+  button { font: inherit; color: inherit; background: #2a2d36; border: 0; border-radius: 10px; min-height: 44px; padding: 0 11px; cursor: pointer; }
+  button[aria-pressed=true] { background: #f1f2f5; color: #15161b; }
+  button:focus-visible { outline: 2px solid #ff6a3d; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<div id="kutu"><h1>Dumbbell lateral raise</h1><div id="durum" role="status">Figür yükleniyor…</div></div>
+<nav aria-label="Görünüm ve oynatma">
+  <button data-aci="capraz" aria-pressed="true">45°</button><button data-aci="on" aria-pressed="false">Karşı</button><button data-aci="yan" aria-pressed="false">Yan</button><button data-aci="arka" aria-pressed="false">Arka</button>
+  <button id="oynat">Durdur</button><button id="hiz" aria-label="Oynatma hızı">1×</button>
+</nav>
+<script type="module">
+/*PAKET*/
+</script>
+</body>
+</html>
